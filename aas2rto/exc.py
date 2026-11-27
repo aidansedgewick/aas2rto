@@ -41,6 +41,10 @@ class UnexpectedKeysError(ConfigError):
     pass
 
 
+class UnknownPublisherError(UnexpectedKeysError):
+    pass
+
+
 # === Registration exceptions
 
 

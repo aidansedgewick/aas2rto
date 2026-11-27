@@ -58,6 +58,27 @@ class Test__PatchedGitCommands:
         # Assert
         assert output == ""
 
+    def test__git_push_uses_deploy_key(
+        self, patched_publisher: GitPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        captured_kwargs = {}
+
+        def capture_check_output(*args, **kwargs):
+            captured_kwargs.update(kwargs)
+            return "".encode()
+
+        monkeypatch.setattr(subprocess, "check_output", capture_check_output)
+        deploy_key_path = patched_publisher.config["deploy_key_path"]
+
+        # Act
+        patched_publisher._git_push()
+
+        # Assert
+        git_ssh_command = captured_kwargs["env"]["GIT_SSH_COMMAND"]
+        assert f"-i {deploy_key_path}" in git_ssh_command
+        assert captured_kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
 
 class Test__InitPublisher:
 

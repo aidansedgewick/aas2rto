@@ -3,10 +3,11 @@ import subprocess
 
 from astropy.time import Time
 
-from aas2rto.exc import MissingKeysError, UnexpectedKeysError
+from aas2rto.exc import MissingKeysError, UnexpectedKeysError, UnknownPublisherError
 from aas2rto.outputs.outputs_manager import OutputsManager
 from aas2rto.path_manager import PathManager
 
+from aas2rto.web.publishers import BasePublisher, PublisherRegistry, PublisherResult
 from aas2rto.web.static_pages_manager import StaticPagesManager
 
 # dummy_subprocess defined in unit/conftest.py
@@ -21,8 +22,10 @@ def empty_web_config():
 @pytest.fixture
 def static_pages_config():
     return {
-        "git": {"key": "test"},  # Need some keys to pass "if git_config" check
-        "vercel": {"token": "test"},  #
+        "publishers": {
+            "git": {"key": "test"},  # Need some keys to pass "if git_config" check
+            "vercel": {"token": "test"},  #
+        },
         "publish_interval": 3600.0,
     }
 
@@ -40,28 +43,51 @@ def prepared_outputs_mgr(outputs_mgr_with_plots: OutputsManager, t_fixed: Time):
     return outputs_mgr
 
 
-class MockPublisher:
+class MockPublisher(BasePublisher):
+    # No 'name' here, so abstract: only subclasses below can be registered.
+
     def __init__(self, config, web_base_path):
         self.published = False
         self.config = {}
 
-    def perform_all_publisher_tasks(self, t_ref: Time = None):
-        t_ref = t_ref or Time.now()
+    def publish(self):
+        return True
 
+    def perform_all_publisher_tasks(self):
         self.published = True  # wow!
+        return PublisherResult(name=self.name, success=True, published=True)
+
+
+class MockGitPublisher(MockPublisher):
+    name = "git"
+
+
+class MockVercelPublisher(MockPublisher):
+    name = "vercel"
+
+
+class FailingPublisher(MockPublisher):
+    name = "git"
+
+    def perform_all_publisher_tasks(self):
+        return PublisherResult(name=self.name, success=False, detail="it broke")
+
+
+@pytest.fixture
+def mock_publisher_registry():
+    registry = PublisherRegistry()
+    registry._register_publisher(MockGitPublisher)
+    registry._register_publisher(MockVercelPublisher)
+    return registry
 
 
 @pytest.fixture(autouse=True)
-def patch_git_publisher(monkeypatch: pytest.MonkeyPatch):
-    # Patch at POINT OF USE.
-    monkeypatch.setattr("aas2rto.web.static_pages_manager.GitPublisher", MockPublisher)
-
-
-@pytest.fixture(autouse=True)
-def patch_vercel_publisher(monkeypatch: pytest.MonkeyPatch):
+def patch_publisher_registry(
+    monkeypatch: pytest.MonkeyPatch, mock_publisher_registry: PublisherRegistry
+):
     # Patch at POINT OF USE.
     monkeypatch.setattr(
-        "aas2rto.web.static_pages_manager.VercelPublisher", MockPublisher
+        "aas2rto.web.static_pages_manager.publisher_registry", mock_publisher_registry
     )
 
 
@@ -81,8 +107,8 @@ def page_mgr(
 class Test__Fixtures:
     def test__publishers_patched(self, page_mgr: StaticPagesManager):
         # Assert
-        assert isinstance(page_mgr.publishers["git"], MockPublisher)
-        assert isinstance(page_mgr.publishers["vercel"], MockPublisher)
+        assert isinstance(page_mgr.publishers["git"], MockGitPublisher)
+        assert isinstance(page_mgr.publishers["vercel"], MockVercelPublisher)
 
 
 ##===== Real tests start here!
@@ -118,7 +144,7 @@ class Test__InitStaticPages:
         assert set(sp_mgr.publishers) == set(["git", "vercel"])
 
         assert set(sp_mgr.config.keys()) == set(
-            ["git", "vercel", "publish_interval", "minimum_score", "redirects"]
+            ["publishers", "publish_interval", "minimum_score", "redirects"]
         )
 
     def test__bad_config_key_raises(
@@ -143,11 +169,47 @@ class Test__InitStaticPages:
         path_mgr: PathManager,
     ):
         # Arrange
-        static_pages_config["git"]["use"] = False
-        static_pages_config["vercel"]["use"] = False
+        static_pages_config["publishers"]["git"]["use"] = False
+        static_pages_config["publishers"]["vercel"]["use"] = False
 
         # Act
         sp_mgr = StaticPagesManager(static_pages_config, prepared_outputs_mgr, path_mgr)
+
+        # Assert
+        assert set(sp_mgr.publishers) == set()
+
+    def test__unregistered_publisher_config_raises(
+        self,
+        static_pages_config: dict,
+        prepared_outputs_mgr: OutputsManager,
+        path_mgr: PathManager,
+    ):
+        # Arrange
+        static_pages_config["publishers"]["ftp"] = {"host": "x"}  # Not registered!
+
+        # Act
+        with pytest.raises(UnknownPublisherError):
+            mgr = StaticPagesManager(
+                static_pages_config, prepared_outputs_mgr, path_mgr
+            )
+
+    def test__publisher_config_in_old_place_raises(
+        self, prepared_outputs_mgr: OutputsManager, path_mgr: PathManager
+    ):
+        # Arrange
+        old_layout_config = {"git": {"key": "test"}}  # Not under 'publishers'!
+
+        # Act
+        with pytest.raises(UnexpectedKeysError, match="static_pages.publishers"):
+            mgr = StaticPagesManager(old_layout_config, prepared_outputs_mgr, path_mgr)
+
+    def test__empty_publishers_section(
+        self, prepared_outputs_mgr: OutputsManager, path_mgr: PathManager
+    ):
+        # Act
+        sp_mgr = StaticPagesManager(
+            {"publishers": None}, prepared_outputs_mgr, path_mgr
+        )
 
         # Assert
         assert set(sp_mgr.publishers) == set()
@@ -293,6 +355,39 @@ class Test__Publish:
         # Assert
         assert page_mgr.publishers["git"].published is True
         assert page_mgr.publishers["vercel"].published is True
+
+    def test__publisher_results_stored(self, page_mgr: StaticPagesManager):
+        # Act
+        page_mgr.perform_all_tasks()
+
+        # Assert
+        assert set(page_mgr.last_publisher_results) == set(["git", "vercel"])
+        assert all(r.success for r in page_mgr.last_publisher_results.values())
+
+    def test__failed_publisher_does_not_raise(
+        self,
+        static_pages_config: dict,
+        prepared_outputs_mgr: OutputsManager,
+        path_mgr: PathManager,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Arrange
+        failing_registry = PublisherRegistry()
+        failing_registry._register_publisher(FailingPublisher)
+        failing_registry._register_publisher(MockVercelPublisher)
+        monkeypatch.setattr(
+            "aas2rto.web.static_pages_manager.publisher_registry", failing_registry
+        )
+        page_mgr = StaticPagesManager(
+            static_pages_config, prepared_outputs_mgr, path_mgr
+        )
+
+        # Act
+        page_mgr.perform_all_tasks()
+
+        # Assert
+        assert not page_mgr.last_publisher_results["git"].success
+        assert page_mgr.last_publisher_results["vercel"].success
 
 
 class Test__PerformAllTasks:

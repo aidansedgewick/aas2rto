@@ -185,7 +185,7 @@ class GitPublisher(BasePublisher):
         git_push_cmd = f"git -C {self.web_base_path} push --set-upstream {remote_name} {git_branch} --force"
         cmd = shlex.split(git_push_cmd)
         # CalledProcessError is caught in perform_all_publisher_tasks()
-        return subprocess.check_output(cmd).decode("utf-8")
+        return subprocess.check_output(cmd, env=env).decode("utf-8")
 
     def perform_all_publisher_tasks(self) -> PublisherResult:
         try:
