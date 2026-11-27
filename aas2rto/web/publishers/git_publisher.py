@@ -60,11 +60,14 @@ class GitPublisher(BasePublisher):
         check_unexpected_config_keys(
             self.config,
             self.expected_config_parameters,
-            name="web.static_pages.git",
+            name="web.static_pages.publishers.git",
             raise_exc=True,
         )
         check_missing_config_keys(
-            self.config, self.required_git_parameters, raise_exc=True
+            self.config,
+            self.required_git_parameters,
+            name="web.static_pages.publishers.git",
+            raise_exc=True,
         )
 
         self.web_base_path = web_base_path

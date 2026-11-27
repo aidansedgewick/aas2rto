@@ -74,7 +74,7 @@ class VercelClient:
                 f"    \033[31;1mstatus {response.status_code}: {response.reason}\033[0m\n"
                 f"        - check the project name, or\n"
                 f"        - create the project at vercel.com/drop, or\n"
-                f"        - switch web.static_pages.vercel.use = False"
+                f"        - switch web.static_pages.publishers.vercel.use = False"
             )
             self.logger.error(msg)
             raise VercelProjectVerificationError(msg)
@@ -239,7 +239,7 @@ class VercelPublisher(BasePublisher):
         check_unexpected_config_keys(
             self.config,
             self.default_config,
-            name="web.static_pages.vercel",
+            name="web.static_pages.publishers.vercel",
             raise_exc=True,
         )
 

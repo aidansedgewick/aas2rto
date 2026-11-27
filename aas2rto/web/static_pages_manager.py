@@ -147,7 +147,7 @@ class StaticPagesManager:
                     "Static pages config:\n"
                     "    - \033[33;1mgit_publisher\033[0m\n"
                     "           AND\n"
-                    "    - \033[33[1mdirect_deployments with vercel_publisher\033[0m\n"
+                    "    - \033[33;1mdirect_deployments with vercel_publisher\033[0m\n"
                     "Is this correct?"
                 )
                 self.logger.error(msg)
