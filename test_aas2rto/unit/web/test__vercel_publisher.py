@@ -7,6 +7,8 @@ from pathlib import Path
 from astropy.time import Time
 
 from aas2rto.exc import MissingKeysError, UnexpectedKeysError
+from aas2rto.web.publishers.registry import publisher_registry
+from aas2rto.web.publishers.result import PublisherResult
 from aas2rto.web.publishers.vercel_publisher import (
     VercelPublisher,
     VercelProjectVerificationError,
@@ -412,3 +414,92 @@ class Test__Publish:
 
         # Act
         patched_publisher.publish()
+
+    def test__publish_returns_true_then_false(
+        self, patched_publisher: VercelPublisher, web_base_path: Path
+    ):
+        # Arrange
+        with open(web_base_path / "file01.txt", "w+") as f:
+            f.writelines(["line1"])
+
+        # Act
+        published_first = patched_publisher.publish()
+        published_second = patched_publisher.publish()
+
+        # Assert
+        assert published_first
+        assert not published_second  # Inside publish_interval
+
+    def test__failed_deployment_raises(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def failing_post(*args, **kwargs):
+            resp = MockResponse()
+            resp.status_code = 400
+            resp.reason = "Failure requested"
+            return resp
+
+        monkeypatch.setattr(requests.Session, "post", failing_post)
+
+        # Act
+        with pytest.raises(requests.HTTPError):
+            patched_publisher.publish()
+
+        # Assert
+        assert patched_publisher.last_publish_time > 0.0  # Still backs off.
+
+
+class Test__Registered:
+    def test__vercel_publisher_registered(self):
+        # Assert
+        assert publisher_registry.get("vercel") is VercelPublisher
+
+
+class Test__PerformAllPublisherTasks:
+    @pytest.fixture(autouse=True)
+    def no_deployment_history(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "get_deployment_history", lambda: []
+        )
+
+    def test__no_direct_deployment(self, patched_publisher: VercelPublisher):
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert isinstance(result, PublisherResult)
+        assert result.name == "vercel"
+        assert result.success
+        assert not result.published  # use_direct_deployment is False by default
+
+    def test__direct_deployment(self, patched_publisher: VercelPublisher):
+        # Arrange
+        patched_publisher.config["use_direct_deployment"] = True
+
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert result.success
+        assert result.published
+
+    def test__connection_error_gives_failed_result(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def cause_exception(*args, **kwargs):
+            raise requests.ConnectionError("no network")
+
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "get_deployment_history", cause_exception
+        )
+
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert not result.success
+        assert isinstance(result.exc, requests.ConnectionError)

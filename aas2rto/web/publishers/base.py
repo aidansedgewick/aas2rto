@@ -27,7 +27,9 @@ class BasePublisher(abc.ABC):
         """publish(self) -> bool
 
         Publish the current contents of `web_base_path`.
-        Return True if a publish happened, and False if it was skipped or failed.
+        Return True if a publish happened, and False if it was skipped (eg. because
+        `publish_interval` has not elapsed).
+        Expected failures should raise, to be caught in perform_all_publisher_tasks().
         """
 
     @abc.abstractmethod

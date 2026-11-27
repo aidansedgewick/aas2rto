@@ -11,11 +11,17 @@ from pathlib import Path
 from astropy.time import Time
 
 from aas2rto.utils.config import check_unexpected_config_keys, check_missing_config_keys
+from aas2rto.web.publishers.base import BasePublisher
+from aas2rto.web.publishers.registry import publisher_registry
+from aas2rto.web.publishers.result import PublisherResult
 
 logger = getLogger("git_publisher")
 
 
-class GitPublisher:
+@publisher_registry.register()
+class GitPublisher(BasePublisher):
+
+    name = "git"
 
     default_deploy_key_path = "~/.ssh/aas2rto_deploy_key"
 
@@ -131,7 +137,7 @@ class GitPublisher:
         cmd = shlex.split(git_add_remote_cmd)
         return subprocess.check_output(cmd).decode("utf-8")
 
-    def publish(self):
+    def publish(self) -> bool:
 
         publish_interval = self.config["publish_interval"]
         elapsed = time.time() - self.last_publish_time
@@ -141,21 +147,20 @@ class GitPublisher:
             return False
 
         logger.info("start git publish")
-        self._git_add_all()
-        self._git_commit()
-        self._git_push()
-
-        self.last_publish_time = time.time()  # NOT perf_counter, resets to 0 at boot.
+        try:
+            self._git_add_all()
+            self._git_commit()
+            self._git_push()
+        finally:
+            # Set even on failure: back off for publish_interval before retrying.
+            self.last_publish_time = time.time()  # NOT perf_counter, resets at boot.
         return True
 
     def _git_add_all(self):
         git_add_cmd = f"git -C {self.web_base_path} add --all"
         cmd = shlex.split(git_add_cmd)
-        try:
-            git_add_output = subprocess.check_output(cmd).decode("utf-8")
-        except subprocess.CalledProcessError as e:
-            print(e)
-        return git_add_output
+        # CalledProcessError is caught in perform_all_publisher_tasks()
+        return subprocess.check_output(cmd).decode("utf-8")
 
     def _git_commit(self, t_ref: Time = None):
         t_ref = t_ref or Time.now()
@@ -164,12 +169,9 @@ class GitPublisher:
         git_commit_cmd = (
             f"git -C {self.web_base_path} commit -m 'Update {t_ref.isot}' --allow-empty"
         )
-        try:
-            cmd = shlex.split(git_commit_cmd)
-            commit_output = subprocess.check_output(cmd).decode("utf-8")
-        except subprocess.CalledProcessError as e:
-            print(e)
-        return commit_output
+        cmd = shlex.split(git_commit_cmd)
+        # CalledProcessError is caught in perform_all_publisher_tasks()
+        return subprocess.check_output(cmd).decode("utf-8")
 
     def _git_push(self):
         git_branch = self.config["branch"]
@@ -181,12 +183,19 @@ class GitPublisher:
         env["GIT_TERMINAL_PROMPT"] = "0"  # fail fast
 
         git_push_cmd = f"git -C {self.web_base_path} push --set-upstream {remote_name} {git_branch} --force"
-        try:
-            cmd = shlex.split(git_push_cmd)
-            push_output = subprocess.check_output(cmd).decode("utf-8")
-        except subprocess.CalledProcessError as e:
-            print(e)
-        return push_output
+        cmd = shlex.split(git_push_cmd)
+        # CalledProcessError is caught in perform_all_publisher_tasks()
+        return subprocess.check_output(cmd).decode("utf-8")
 
-    def perform_all_publisher_tasks(self):
-        self.publish()
+    def perform_all_publisher_tasks(self) -> PublisherResult:
+        try:
+            published = self.publish()
+        except subprocess.CalledProcessError as e:
+            msg = f"git publish failed (exit {e.returncode}): {e.cmd}"
+            logger.error(msg)
+            return PublisherResult(name=self.name, success=False, exc=e, detail=msg)
+
+        detail = None if published else "skip: publish_interval not elapsed"
+        return PublisherResult(
+            name=self.name, success=True, published=published, detail=detail
+        )

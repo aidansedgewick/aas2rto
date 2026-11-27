@@ -34,6 +34,11 @@ class Test__PublisherRegistrySingleton:
         # Assert
         assert isinstance(publisher_registry, PublisherRegistry)
 
+    def test__singleton_has_publishers_registered(self):
+        # Assert
+        assert "git" in publisher_registry
+        assert "vercel" in publisher_registry
+
 
 class Test__RegisteringNew:
     def test__new_registry_empty(self):

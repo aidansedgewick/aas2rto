@@ -6,4 +6,6 @@ from aas2rto.web.publishers.registry import (
 from aas2rto.web.publishers.base import BasePublisher
 from aas2rto.web.publishers.result import PublisherResult
 
-# Publisher registration happens here! (from step 3 onwards)
+# Publisher registration happens here!
+from aas2rto.web.publishers.git_publisher import GitPublisher
+from aas2rto.web.publishers.vercel_publisher import VercelPublisher

@@ -4,6 +4,8 @@ from pathlib import Path
 
 from aas2rto.exc import MissingKeysError, UnexpectedKeysError
 from aas2rto.web.publishers.git_publisher import GitPublisher
+from aas2rto.web.publishers.registry import publisher_registry
+from aas2rto.web.publishers.result import PublisherResult
 
 
 @pytest.fixture
@@ -148,3 +150,66 @@ class Test__Publish:
         # Act
         publish_second = patched_publisher.publish()
         assert not publish_second
+
+
+class Test__Registered:
+    def test__git_publisher_registered(self):
+        # Assert
+        assert publisher_registry.get("git") is GitPublisher
+
+
+class Test__PerformAllPublisherTasks:
+    def test__returns_published_result(self, patched_publisher: GitPublisher):
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert isinstance(result, PublisherResult)
+        assert result.name == "git"
+        assert result.success
+        assert result.published
+
+    def test__second_call_skipped(self, patched_publisher: GitPublisher):
+        # Arrange
+        patched_publisher.perform_all_publisher_tasks()
+
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert result.success  # A skip is not a failure...
+        assert not result.published  # ...but nothing was pushed.
+        assert result.detail.startswith("skip")
+
+    def test__failed_command_gives_failed_result(
+        self, patched_publisher: GitPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def cause_exception(*args, **kwargs):
+            raise subprocess.CalledProcessError(128, "git push")
+
+        monkeypatch.setattr(subprocess, "check_output", cause_exception)
+
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert not result.success
+        assert not result.published
+        assert isinstance(result.exc, subprocess.CalledProcessError)
+
+    def test__failure_backs_off(
+        self, patched_publisher: GitPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def cause_exception(*args, **kwargs):
+            raise subprocess.CalledProcessError(128, "git push")
+
+        monkeypatch.setattr(subprocess, "check_output", cause_exception)
+        assert patched_publisher.last_publish_time == 0.0
+
+        # Act
+        patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert patched_publisher.last_publish_time > 0.0  # Wait publish_interval.
