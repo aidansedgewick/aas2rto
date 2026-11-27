@@ -82,7 +82,17 @@ def no_subprocess(monkeypatch: pytest.MonkeyPatch):
         logger.info(f"args: {args}")
         return "".encode()
 
+    def dummy_run(*args, **kwargs):
+        # logger printed as explanation if tests ever fail
+        logger.info("subprocesses prevented in tests by fixture in conftest!")
+        logger.info(f"args: {args}")
+        command = args[0] if args else kwargs.get("args")
+        text = kwargs.get("text") or kwargs.get("universal_newlines")
+        empty_output = "" if text else "".encode()
+        return subprocess.CompletedProcess(command, 0, empty_output, empty_output)
+
     monkeypatch.setattr(subprocess, "check_output", dummy_check_output)
+    monkeypatch.setattr(subprocess, "run", dummy_run)
 
 
 @pytest.fixture(scope="session")
