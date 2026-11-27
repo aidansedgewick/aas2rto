@@ -45,6 +45,10 @@ class UnknownPublisherError(UnexpectedKeysError):
     pass
 
 
+class UnknownQueryManagerError(UnexpectedKeysError):
+    pass
+
+
 # === Registration exceptions
 
 
@@ -68,13 +72,6 @@ class MissingTargetIdError(TargetError):
 
 
 class NotATargetError(TargetError):
-    pass
-
-
-# === Misc exceptions
-
-
-class UnknownQueryManagerError(Exception):
     pass
 
 

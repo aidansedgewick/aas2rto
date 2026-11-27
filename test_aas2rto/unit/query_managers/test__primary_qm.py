@@ -7,7 +7,7 @@ from astropy.time import Time
 
 from aas2rto.path_manager import PathManager
 
-from aas2rto.exc import UnknownQueryManagerError
+from aas2rto.exc import ConfigError, UnknownQueryManagerError
 from aas2rto.query_managers.base import BaseQueryManager
 from aas2rto.query_managers.primary import PrimaryQueryManager, _qm_task_wrapper
 from aas2rto.query_managers.registry import qm_registry  # qm_reg. a SINGLETON
@@ -127,6 +127,19 @@ class Test__InitPrimaryQM:
 
         # Act
         with pytest.raises(UnknownQueryManagerError):
+            pqm = PrimaryQueryManager(config, tlookup, path_mgr)
+
+    def test__unknown_qm_is_config_error(
+        self, tlookup: TargetLookup, path_mgr: PathManager
+    ):
+        # Purpose: check UnknownQueryManagerError is a subclass of ConfigError,
+        # so that all config problems can be caught together.
+
+        # Arrange
+        config = {"unknown_qm": {}}
+
+        # Act
+        with pytest.raises(ConfigError):
             pqm = PrimaryQueryManager(config, tlookup, path_mgr)
 
 
