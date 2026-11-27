@@ -14,6 +14,14 @@ class TargetError(Exception):
     pass
 
 
+class RegistrationError(Exception):
+    """Inherits from Exception.
+    All registry-related Exceptions (QueryManagers, Publishers) should inherit
+    from this class"""
+
+    pass
+
+
 # === Config exceptions
 
 
@@ -30,6 +38,13 @@ class MissingRequiredConfigKeyError(ConfigError):
 
 
 class UnexpectedKeysError(ConfigError):
+    pass
+
+
+# === Registration exceptions
+
+
+class AlreadyRegisteredError(RegistrationError):
     pass
 
 

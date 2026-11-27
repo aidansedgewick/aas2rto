@@ -3,15 +3,8 @@ from __future__ import annotations  # must be first import
 import inspect
 from typing import Callable, Type
 
+from aas2rto.exc import AlreadyRegisteredError, RegistrationError  # re-exported here
 from aas2rto.query_managers.base import BaseQueryManager
-
-
-class RegistrationError(Exception):
-    pass
-
-
-class AlreadyRegisteredError(RegistrationError):
-    pass
 
 
 class NotAQueryManagerError(RegistrationError):
