@@ -36,6 +36,19 @@ def patched_publisher(git_config: dict, web_base_path: Path):
     return GitPublisher(git_config, web_base_path)
 
 
+@pytest.fixture
+def captured_commands(monkeypatch: pytest.MonkeyPatch):
+    # Record the commands passed to check_output (still run nothing).
+    commands = []
+
+    def capture_check_output(command, *args, **kwargs):
+        commands.append(command)
+        return "".encode()
+
+    monkeypatch.setattr(subprocess, "check_output", capture_check_output)
+    return commands
+
+
 class Test__PatchedGitCommands:
     def test__git_add(self, patched_publisher: GitPublisher):
         # Act
@@ -57,6 +70,55 @@ class Test__PatchedGitCommands:
 
         # Assert
         assert output == ""
+
+    def test__git_add_command(
+        self,
+        patched_publisher: GitPublisher,
+        web_base_path: Path,
+        captured_commands: list,
+    ):
+        # Act
+        patched_publisher._git_add_all()
+
+        # Assert
+        expected_command = ["git", "-C", str(web_base_path), "add", "--all"]
+        assert captured_commands[-1] == expected_command
+
+    def test__git_commit_command(
+        self,
+        patched_publisher: GitPublisher,
+        web_base_path: Path,
+        captured_commands: list,
+    ):
+        # Act
+        patched_publisher._git_commit()
+
+        # Assert
+        command = captured_commands[-1]
+        assert command[:5] == ["git", "-C", str(web_base_path), "commit", "-m"]
+        assert command[5].startswith("Update ")  # One argument, despite the space
+        assert command[-1] == "--allow-empty"
+
+    def test__git_push_command(
+        self,
+        patched_publisher: GitPublisher,
+        web_base_path: Path,
+        captured_commands: list,
+    ):
+        # Act
+        patched_publisher._git_push()
+
+        # Assert
+        assert captured_commands[-1] == [
+            "git",
+            "-C",
+            str(web_base_path),
+            "push",
+            "--set-upstream",
+            "origin",
+            "some_branch",
+            "--force",
+        ]
 
     def test__git_push_uses_deploy_key(
         self, patched_publisher: GitPublisher, monkeypatch: pytest.MonkeyPatch
@@ -92,6 +154,27 @@ class Test__InitPublisher:
         # Assert
         assert gp.config["branch"] == "main"  # Added to config
 
+    def test__default_deploy_key_path(
+        self,
+        git_config: dict,
+        web_base_path: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Arrange
+        default_key_path = tmp_path / "default_deploy_key"
+        default_key_path.touch()
+        monkeypatch.setattr(
+            GitPublisher, "default_deploy_key_path", str(default_key_path)
+        )  # Not the real ~/.ssh/... key!
+        git_config.pop("deploy_key_path")
+
+        # Act
+        gp = GitPublisher(git_config, web_base_path)
+
+        # Assert
+        assert gp.config["deploy_key_path"] == default_key_path
+
     def test__missing_deploy_key_raises(self, git_config: dict, web_base_path: Path):
         # Arrange
         key_path = git_config["deploy_key_path"]
@@ -126,6 +209,26 @@ class Test__InitPublisher:
 
         # Assert
         assert publisher.git_repo_status == "new_init"
+
+    def test__successful_clone(
+        self,
+        git_config: dict,
+        web_base_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Arrange
+        def clone_creates_git_dir(command, *args, **kwargs):
+            if "clone" in command:
+                (web_base_path / ".git").mkdir()  # As a real clone would
+            return "".encode()
+
+        monkeypatch.setattr(subprocess, "check_output", clone_creates_git_dir)
+
+        # Act
+        publisher = GitPublisher(git_config, web_base_path)
+
+        # Assert
+        assert publisher.git_repo_status == "cloned"
 
     def test__use_existing_repo(self, git_config: dict, web_base_path: Path):
         # Arrange
