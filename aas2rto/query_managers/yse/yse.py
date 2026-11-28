@@ -85,6 +85,7 @@ class YSEQueryManager(LightcurveQueryManager):
         "max_failed_queries": 10,
         "max_query_time": 300.0,
     }
+    required_config_parameters = ("credentials",)
 
     required_credential_keys = ("username", "password")
     required_explorer_query_keys = (

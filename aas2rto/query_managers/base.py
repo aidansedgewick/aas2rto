@@ -44,6 +44,9 @@ class BaseQueryManager(abc.ABC):
     """
 
     default_config: dict = None
+    # Options the user must provide, which have no usable default. This documents the
+    # config (eg. for scripts/generate_blank_config.py): each QM still validates them.
+    required_config_parameters: tuple[str, ...] = ()
     required_directories: tuple[str] = ()
     can_run_concurrently: bool = False
 

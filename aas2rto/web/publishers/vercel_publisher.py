@@ -232,6 +232,7 @@ class VercelPublisher(BasePublisher):
         "max_failed_cleanups": 5,
         "cleanup_interval": 3600.0,
     }
+    required_config_parameters = ("project_token", "project_name")
 
     def __init__(self, config: dict, web_base_path: Path):
         self.config = self.default_config.copy()

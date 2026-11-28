@@ -36,6 +36,7 @@ class TNSQueryManager(BaseQueryManager):
         "stale_file_age": 60.0,
         "sep_limit": 5.0,
     }
+    required_config_parameters = ("credentials",)
     config_comments = {
         "credentials": "*REQUIRED* - a dict {'user': <tns_name>, 'uid': <tns_userid>}",
         "query_sleep_time": "",

@@ -62,6 +62,7 @@ class AtlasQueryManager(LightcurveQueryManager):
         "query_lightcurve_age": 2.0,
         "query_minimum_score": 0.0,
     }
+    required_config_parameters = ("credentials",)
     config_comments = {
         "credentials": "**REQUIRED**: {'token': <>} OR {'username': <>, 'password': <>}",
         # "alt_id_priority": f"Naming preference for LCs, default={DEFAULT_ID_PRIORITY}",
