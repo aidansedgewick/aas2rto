@@ -4,6 +4,7 @@ from aas2rto.web.publishers.registry import (
 )  # First actual module import
 
 from aas2rto.web.publishers.base import BasePublisher
+from aas2rto.web.publishers.base_ssh_publisher import BaseSshPublisher
 from aas2rto.web.publishers.result import PublisherResult
 
 # Publisher registration happens here!

@@ -8,10 +8,8 @@ import pytest
 from aas2rto.exc import ConfigError, MissingKeysError, UnexpectedKeysError
 from aas2rto.web.publishers.registry import publisher_registry
 from aas2rto.web.publishers.result import PublisherResult
-from aas2rto.web.publishers.rsync_publisher import (
-    RsyncConnectionError,
-    RsyncPublisher,
-)
+from aas2rto.web.publishers.base_ssh_publisher import PublisherConnectionError
+from aas2rto.web.publishers.rsync_publisher import RsyncPublisher
 
 # subprocess.run is patched in test_aas2rto/conftest.py: no real rsync/ssh runs.
 
@@ -354,7 +352,7 @@ class Test__VerifyConnection:
         monkeypatch.setattr(subprocess, "run", failing_run)
 
         # Act
-        with pytest.raises(RsyncConnectionError, match="Permission denied"):
+        with pytest.raises(PublisherConnectionError, match="Permission denied"):
             RsyncPublisher(rsync_config, web_base_path)
 
     def test__verify_connection_false_skips(

@@ -8,8 +8,9 @@ from logging import getLogger
 from pathlib import Path
 
 from aas2rto.exc import ConfigError
+from aas2rto.web.publishers.base_ssh_publisher import PublisherConnectionError
 from aas2rto.web.publishers.registry import publisher_registry
-from aas2rto.web.publishers.rsync_publisher import RsyncConnectionError, RsyncPublisher
+from aas2rto.web.publishers.rsync_publisher import RsyncPublisher
 
 logger = getLogger("sshfs_rsync_publisher")
 
@@ -31,10 +32,10 @@ class SshfsRsyncPublisher(RsyncPublisher):
         **RsyncPublisher.default_config,
         "sshfs_executable": "sshfs",
     }
-    required_rsync_parameters = ("remote_destination", "sshfs_mount_path")
-    expected_config_parameters = (*required_rsync_parameters, *default_config.keys())
+    required_config_parameters = ("remote_destination", "sshfs_mount_path")
 
     def prepare_destination(self) -> None:
+        super().prepare_destination()  # rsync on PATH, no daemon destination
         if self.remote_host is None:
             msg = (
                 f"{self.name} remote_destination must be remote ('host:path'), "
@@ -42,9 +43,7 @@ class SshfsRsyncPublisher(RsyncPublisher):
             )
             raise ConfigError(msg)
 
-        sshfs_executable = self.config["sshfs_executable"]
-        if shutil.which(sshfs_executable) is None:
-            raise FileNotFoundError(f"Cannot find '{sshfs_executable}' on PATH")
+        self.check_executable_on_path(self.config["sshfs_executable"])
         self.unmount_command = self.find_unmount_command()
 
         self.sshfs_mount_path = Path(self.config["sshfs_mount_path"]).expanduser()
@@ -156,12 +155,8 @@ class SshfsRsyncPublisher(RsyncPublisher):
             raise
         self.unmount_remote()
 
-    def verify_connection(self) -> bool:
-        """As RsyncPublisher.verify_connection(), but the check is: can we mount,
-        list and unmount the remote directory?"""
-        if not self.check_host_reachable():
-            return False
-
+    def check_destination(self) -> None:
+        """Can we mount, list and unmount the remote directory?"""
         try:
             with self.mounted_remote() as mount_path:
                 list(mount_path.iterdir())
@@ -174,8 +169,7 @@ class SshfsRsyncPublisher(RsyncPublisher):
                 "If 'Permission denied': check ssh_key_path / your ssh config."
             )
             logger.error(msg)
-            raise RsyncConnectionError(msg)
-        return True
+            raise PublisherConnectionError(msg)
 
     def transfer(self) -> None:
         with self.mounted_remote():
