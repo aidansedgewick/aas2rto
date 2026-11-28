@@ -164,8 +164,8 @@ class Test__InitPublisher:
         # Arrange
         default_key_path = tmp_path / "default_deploy_key"
         default_key_path.touch()
-        monkeypatch.setattr(
-            GitPublisher, "default_deploy_key_path", str(default_key_path)
+        monkeypatch.setitem(
+            GitPublisher.default_config, "deploy_key_path", str(default_key_path)
         )  # Not the real ~/.ssh/... key!
         git_config.pop("deploy_key_path")
 

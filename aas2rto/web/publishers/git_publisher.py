@@ -28,14 +28,14 @@ class GitPublisher(BasePublisher):
     default_config = {
         "publish_interval": 1800.0,
         "branch": "main",
+        "deploy_key_path": default_deploy_key_path,
     }
-    required_git_parameters = (
+    required_config_parameters = (
         "user_email",
         "remote_url",
         "remote_name",
-        "deploy_key_path",
     )
-    expected_config_parameters = (*required_git_parameters, *default_config.keys())
+    expected_config_parameters = (*required_config_parameters, *default_config.keys())
 
     def __init__(self, config: dict, web_base_path: Path):
 
@@ -65,7 +65,7 @@ class GitPublisher(BasePublisher):
         )
         check_missing_config_keys(
             self.config,
-            self.required_git_parameters,
+            self.required_config_parameters,
             name="web.static_pages.publishers.git",
             raise_exc=True,
         )
