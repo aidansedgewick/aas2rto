@@ -53,16 +53,17 @@ class RsyncPublisher(BasePublisher):
         self.config = copy.deepcopy(self.default_config)
         self.config.update(config)
 
+        config_name = f"web.static_pages.publishers.{self.name}"
         check_unexpected_config_keys(
             self.config,
             self.expected_config_parameters,
-            name="web.static_pages.publishers.rsync",
+            name=config_name,
             raise_exc=True,
         )
         check_missing_config_keys(
             self.config,
             self.required_rsync_parameters,
-            name="web.static_pages.publishers.rsync",
+            name=config_name,
             raise_exc=True,
         )
 
@@ -92,8 +93,14 @@ class RsyncPublisher(BasePublisher):
         self.remote_host = self.parse_remote_host(remote_destination)
         self.last_publish_time = 0.0
 
+        self.prepare_destination()  # Subclass hook: runs before verify_connection.
         if self.config["verify_connection"]:
             self.verify_connection()
+
+    def prepare_destination(self) -> None:
+        """Hook for subclasses to check/set up their destination during __init__,
+        before verify_connection() runs. Nothing to do for plain rsync."""
+        pass
 
     def expand_existing_path(self, config_key: str) -> Path | None:
         path = self.config[config_key]
@@ -182,25 +189,32 @@ class RsyncPublisher(BasePublisher):
         port = int(resolved.get("port", 22))
         return hostname, port
 
+    def check_host_reachable(self) -> bool:
+        """Plain TCP connection to the host/port ssh would use. Local: always True.
+        Logs a warning (does not raise) if unreachable."""
+        if self.remote_host is None:
+            return True
+        hostname, port = self.resolve_ssh_target()
+        timeout = self.config["io_timeout_seconds"]
+        try:
+            with socket.create_connection((hostname, port), timeout=timeout):
+                pass
+        except OSError as e:  # Includes DNS failure (socket.gaierror)
+            msg = (
+                f"cannot reach {hostname}:{port} ({type(e).__name__}: {e}).\n"
+                "    Skipping verification: check the host name if this persists."
+            )
+            logger.warning(msg)
+            return False
+        return True
+
     def verify_connection(self) -> bool:
         """Raise RsyncConnectionError if rsync cannot reach the destination for a
         CONFIG reason (keys, host key, path...). Only warn if the host is simply
         unreachable (eg. network not up yet at boot): the main loop will retry."""
 
-        if self.remote_host is not None:
-            hostname, port = self.resolve_ssh_target()
-            timeout = self.config["io_timeout_seconds"]
-            try:
-                with socket.create_connection((hostname, port), timeout=timeout):
-                    pass
-            except OSError as e:  # Includes DNS failure (socket.gaierror)
-                msg = (
-                    f"cannot reach {hostname}:{port} ({type(e).__name__}: {e}).\n"
-                    "    Skipping rsync verification: check the host name if this "
-                    "persists."
-                )
-                logger.warning(msg)
-                return False
+        if not self.check_host_reachable():
+            return False
 
         rsync_command = self.build_rsync_command(list_only=True)
         completed_process = subprocess.run(
@@ -223,28 +237,31 @@ class RsyncPublisher(BasePublisher):
         time_since_publish = time.time() - self.last_publish_time
         if time_since_publish < publish_interval:
             msg = (
-                f"skip rsync publish: {time_since_publish:.1f}s<{publish_interval:.1f}"
+                f"skip {self.name} publish: {time_since_publish:.1f}s<{publish_interval:.1f}"
                 " required"
             )
             logger.info(msg)
             return False
 
-        logger.info("start rsync publish")
+        logger.info(f"start {self.name} publish")
         try:
-            # CalledProcessError is caught in perform_all_publisher_tasks()
-            subprocess.run(
-                self.build_rsync_command(), capture_output=True, text=True, check=True
-            )
+            self.transfer()  # Errors are caught in perform_all_publisher_tasks()
         finally:
             # Set even on failure: back off for publish_interval before retrying.
             self.last_publish_time = time.time()  # NOT perf_counter, resets at boot.
         return True
 
+    def transfer(self) -> None:
+        """Run rsync. Raises CalledProcessError if rsync fails."""
+        subprocess.run(
+            self.build_rsync_command(), capture_output=True, text=True, check=True
+        )
+
     def perform_all_publisher_tasks(self) -> PublisherResult:
         try:
             published = self.publish()
-        except subprocess.CalledProcessError as e:
-            msg = f"rsync publish failed (exit {e.returncode}):\n    {e.stderr}"
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            msg = f"{self.name} publish failed: {e}\n    {e.stderr}"
             logger.error(msg)
             return PublisherResult(name=self.name, success=False, exc=e, detail=msg)
 
