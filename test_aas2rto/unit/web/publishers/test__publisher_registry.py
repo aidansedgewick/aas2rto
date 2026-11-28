@@ -39,6 +39,7 @@ class Test__PublisherRegistrySingleton:
         assert "git" in publisher_registry
         assert "vercel" in publisher_registry
         assert "rsync" in publisher_registry
+        assert "rsync_sshfs" in publisher_registry
 
 
 class Test__RegisteringNew:

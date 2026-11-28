@@ -10,3 +10,4 @@ from aas2rto.web.publishers.result import PublisherResult
 from aas2rto.web.publishers.git_publisher import GitPublisher
 from aas2rto.web.publishers.vercel_publisher import VercelPublisher
 from aas2rto.web.publishers.rsync_publisher import RsyncPublisher
+from aas2rto.web.publishers.sshfs_rsync_publisher import SshfsRsyncPublisher
