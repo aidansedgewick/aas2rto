@@ -38,10 +38,11 @@ class TNSQueryManager(BaseQueryManager):
     }
     required_config_parameters = ("credentials",)
     config_comments = {
-        "credentials": "*REQUIRED* - a dict {'user': <tns_name>, 'uid': <tns_userid>}",
-        "query_sleep_time": "",
-        "sep_limit": "How close is a match? [ARCSEC]",
-        "delta_lookback": "how many DAYS of deltas to search for? max available is 14",
+        "credentials": "{'user': <tns_name>, 'uid': <tns_userid>}",
+        "query_sleep_time": "Pause between TNS queries [s]",
+        "delta_lookback": "How far back to search for deltas, max 14 [days]",
+        "stale_file_age": "Delete files older than this [days]",
+        "sep_limit": "Max separation for a match [arcsec]",
     }
 
     required_credential_keys = ("user", "uid")

@@ -212,18 +212,21 @@ class FinkBaseQueryManager(LightcurveQueryManager, KafkaQueryManager, abc.ABC):
         "tasks": default_tasks,
     }
     config_comments = {
-        "max_failed_queries": "Quit after how many failed queries?",
-        "max_query_time": "Quit after how long spent making queries?",
-        "lightcurve_update_interval": "How often [DAYS] to check for updated LCs?",
-        "lightcurve_chunk_size": "How many LCs to query at once? [MAX=25]",
-        "kafka": f"dict: must provide {required_kafka_parameters}",
-        "n_alerts": "How many alerts to listen for [PER KAFKA TOPIC] per loop?",
-        "alert_timeout": "How long to listen for new alerts?",
-        "fink_classes": "To query with 'latests' - try eg. FinkZTFQuery.classes()",
-        "query_interval": "How long [DAYS] to wait until new 'latests' query?",
-        "query_lookback": "How far back [DAYS] to query for",
-        "stale_file_age": "How old [DAYS] should files be deleted?",
-        "tasks": f"which subset to perform, from: {default_tasks}",
+        "max_failed_queries": "Quit after this many failed queries",
+        "max_query_time": "Stop querying after this long in total [s]",
+        "lightcurve_update_interval": "How often to refresh lightcurves [days]",
+        "lightcurve_chunk_size": "Lightcurves to query at once (max 25)",
+        "kafka": (
+            "To listen for alerts: a dict with keys "
+            f"{', '.join(required_kafka_parameters)}"
+        ),
+        "n_alerts": "Alerts to listen for per Kafka topic, per loop",
+        "alert_timeout": "How long to wait for each new alert [s]",
+        "fink_classes": "Classes for 'latests' queries, eg. FinkZTFQuery.classes()",
+        "query_interval": "How long to wait before a new 'latests' query [days]",
+        "query_lookback": "How far back to query [days]",
+        "stale_file_age": "Delete files older than this [days]",
+        "tasks": "Subset of the tasks shown here to perform",
     }
 
     ##===== initialisation here =====##
