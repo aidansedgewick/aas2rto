@@ -3,11 +3,11 @@
 
 The output is built from the classes themselves, so it cannot drift from the code:
 
-    selector                              <- TargetSelector.default_selector_config
-    query_managers.<name>                 <- every class in qm_registry
-    messaging.<name>                      <- every class in EXPECTED_MESSENGERS
-    web.static_pages                      <- StaticPagesManager.default_config
-    web.static_pages.publishers.<name>    <- every class in publisher_registry
+    selector                            <- TargetSelector.default_selector_config
+    query_managers.<name>               <- qm_registry: if named in --qms
+    messaging.<name>                    <- EXPECTED_MESSENGERS: if named in --messengers
+    web.static_pages                    <- StaticPagesManager.default_config
+    web.static_pages.publishers.<name>  <- publisher_registry: if named in --publishers
 
 Each class provides `default_config` (option -> default value) and, optionally,
 `config_comments` (option -> short description). A short description is added to the
@@ -15,9 +15,9 @@ end of the line, aligned within its section; a long one is wrapped on the lines 
 Publishers also list `required_config_parameters`: these have no default, and are
 written as <REQUIRED>.
 
-Query managers, messengers and publishers have a `use` flag, written above their
-other options. Name some with --qms / --messengers / --publishers to switch them on:
-their section is written uncommented, with `use: true`. The rest stays commented out.
+Query managers, messengers and publishers are optional, so only the ones named with
+--qms / --messengers / --publishers are written. Their sections are uncommented, with
+`use: true` above their other options. Everything else stays commented out.
 
 Usage
 -----
@@ -62,9 +62,8 @@ HEADER_LINES = (
     "To set an option: remove the leading '# ' from its line AND its section headers.",
     f"Options shown as {REQUIRED_PLACEHOLDER} have no default.",
     "Query managers, messengers and publishers are skipped if they have 'use: false'.",
-)
-ENABLED_HEADER_LINE = (
-    "Sections switched on (--qms, --messengers, --publishers) are already uncommented."
+    "Only those named with --qms, --messengers or --publishers are written here,",
+    "and they are already uncommented.",
 )
 
 
@@ -131,23 +130,28 @@ def collect_sections(
     )
     sections = [selector_section]
 
+    # Optional classes: only those named on the command line get a section.
     for qm_name, query_manager_class in sorted(qm_registry.all().items()):
+        if qm_name not in enabled_query_managers:
+            continue
         sections.append(
             section_from_class(
                 ("query_managers", qm_name),
                 query_manager_class,
                 has_use_flag=True,
-                is_enabled=qm_name in enabled_query_managers,
+                is_enabled=True,
             )
         )
 
     for messenger_name, messenger_class in sorted(EXPECTED_MESSENGERS.items()):
+        if messenger_name not in enabled_messengers:
+            continue
         sections.append(
             section_from_class(
                 ("messaging", messenger_name),
                 messenger_class,
                 has_use_flag=True,
-                is_enabled=messenger_name in enabled_messengers,
+                is_enabled=True,
             )
         )
 
@@ -158,12 +162,14 @@ def collect_sections(
         )
     )
     for publisher_name, publisher_class in sorted(publisher_registry.all().items()):
+        if publisher_name not in enabled_publishers:
+            continue
         sections.append(
             section_from_class(
                 (*static_pages_path, "publishers", publisher_name),
                 publisher_class,
                 has_use_flag=True,
-                is_enabled=publisher_name in enabled_publishers,
+                is_enabled=True,
             )
         )
 
@@ -299,10 +305,7 @@ def build_blank_config(
     )
     active_prefixes = find_active_prefixes(sections)
 
-    header_lines = list(HEADER_LINES)
-    if active_prefixes:
-        header_lines.append(ENABLED_HEADER_LINE)
-    all_lines = [COMMENT_PREFIX + line for line in header_lines]
+    all_lines = [COMMENT_PREFIX + line for line in HEADER_LINES]
     previous_path: tuple[str, ...] = ()
 
     for section in sections:
@@ -353,19 +356,28 @@ def main(argv: list[str] | None = None) -> int:
         "--qms",
         nargs="+",
         metavar="NAME",
-        help=f"query managers to switch on (use: true), or '{ALL_NAMES_KEYWORD}'",
+        help=(
+            "query managers to include, switched on (use: true): "
+            f"{', '.join(sorted(qm_registry.all()))}, or '{ALL_NAMES_KEYWORD}'"
+        ),
     )
     parser.add_argument(
         "--messengers",
         nargs="+",
         metavar="NAME",
-        help=f"messengers to switch on (use: true), or '{ALL_NAMES_KEYWORD}'",
+        help=(
+            "messengers to include, switched on (use: true): "
+            f"{', '.join(sorted(EXPECTED_MESSENGERS))}, or '{ALL_NAMES_KEYWORD}'"
+        ),
     )
     parser.add_argument(
         "--publishers",
         nargs="+",
         metavar="NAME",
-        help=f"publishers to switch on (use: true), or '{ALL_NAMES_KEYWORD}'",
+        help=(
+            "publishers to include, switched on (use: true): "
+            f"{', '.join(sorted(publisher_registry.all()))}, or '{ALL_NAMES_KEYWORD}'"
+        ),
     )
     args = parser.parse_args(argv)
 
