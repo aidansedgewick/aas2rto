@@ -10,6 +10,9 @@ from pathlib import Path
 from aas2rto.exc import MissingKeysError
 from aas2rto.utils.config import check_unexpected_config_keys
 from aas2rto.utils.transport import RequestTracker
+from aas2rto.web.publishers.base import BasePublisher
+from aas2rto.web.publishers.registry import publisher_registry
+from aas2rto.web.publishers.result import PublisherResult
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -71,7 +74,7 @@ class VercelClient:
                 f"    \033[31;1mstatus {response.status_code}: {response.reason}\033[0m\n"
                 f"        - check the project name, or\n"
                 f"        - create the project at vercel.com/drop, or\n"
-                f"        - switch web.static_pages.vercel.use = False"
+                f"        - switch web.static_pages.publishers.vercel.use = False"
             )
             self.logger.error(msg)
             raise VercelProjectVerificationError(msg)
@@ -209,8 +212,11 @@ class VercelClient:
         response.raise_for_status()
 
 
-class VercelPublisher:
+@publisher_registry.register()
+class VercelPublisher(BasePublisher):
     """Does not rely on npm vercel package to avoid dependencies."""
+
+    name = "vercel"
 
     default_config = {
         "project_token": None,
@@ -233,7 +239,7 @@ class VercelPublisher:
         check_unexpected_config_keys(
             self.config,
             self.default_config,
-            name="web.static_pages.vercel",
+            name="web.static_pages.publishers.vercel",
             raise_exc=True,
         )
 
@@ -271,7 +277,7 @@ class VercelPublisher:
             json.dump(manifest, f)
         return
 
-    def publish(self) -> None:
+    def publish(self) -> bool:
 
         self.upload_modified_files()  # Better to upload few files each loop.
 
@@ -280,10 +286,12 @@ class VercelPublisher:
         if elapsed < publish_interval:
             msg = f"skip vercel publish: {elapsed:.1f}s<{publish_interval:.1f} required"
             self.logger.info(msg)
-            return
+            return False
 
-        self.deploy()
-        self.last_publish_time = time.time()
+        response = self.deploy()
+        self.last_publish_time = time.time()  # Set even on failure: back off.
+        response.raise_for_status()  # deploy() only logs a failure; raise it here.
+        return True
 
     def deploy(self) -> requests.Response:
 
@@ -409,8 +417,19 @@ class VercelPublisher:
         self.last_deployment_cleanup = time.time()
         return qtracker.success, qtracker.failed
 
-    def perform_all_publisher_tasks(self):
-        if self.config["use_direct_deployment"]:
-            self.publish()
+    def perform_all_publisher_tasks(self) -> PublisherResult:
+        published = False
+        try:
+            if self.config["use_direct_deployment"]:
+                published = self.publish()
 
-        self.cleanup_old_deployments()
+            self.cleanup_old_deployments()
+        except requests.RequestException as e:
+            # HTTPErrors are mostly handled inside; this catches eg. ConnectionError
+            msg = f"vercel tasks failed:\n    {type(e).__name__}: {e}"
+            self.logger.error(msg)
+            return PublisherResult(
+                name=self.name, success=False, published=published, exc=e, detail=msg
+            )
+
+        return PublisherResult(name=self.name, success=True, published=published)

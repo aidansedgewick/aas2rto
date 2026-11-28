@@ -9,7 +9,6 @@ import subprocess
 import time
 from logging import getLogger
 from pathlib import Path
-from typing import Protocol
 
 import tqdm
 
@@ -22,8 +21,8 @@ from astropy.time import Time
 from aas2rto.outputs.outputs_manager import OutputsManager
 from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
-from aas2rto.web.publishers.git_publisher import GitPublisher
-from aas2rto.web.publishers.vercel_publisher import VercelPublisher
+from aas2rto.exc import UnexpectedKeysError, UnknownPublisherError
+from aas2rto.web.publishers import BasePublisher, PublisherResult, publisher_registry
 from aas2rto.utils.config import check_unexpected_config_keys
 from aas2rto.utils.common import format_link_as_html
 from aas2rto.utils.files import calc_file_age
@@ -35,22 +34,13 @@ def h2_header_formatter(text: str):
     return f"<h2>{text}</h2>"
 
 
-class PublisherProtocol(Protocol):
-    def publish(self) -> None:
-        pass
-
-    def perform_all_publisher_tasks(self) -> None:
-        pass
-
-
 class StaticPagesManager:
 
     default_config = {
         "publish_interval": 1800.0,
         "minimum_score": 0.0,
-        "git": None,
-        "vercel": None,
         "redirects": True,
+        "publishers": None,  # One (optional) section per registered publisher
     }
 
     def __init__(
@@ -58,6 +48,7 @@ class StaticPagesManager:
     ):
         self.config = self.default_config.copy()
         self.config.update(config)
+        self.check_for_misplaced_publisher_configs()  # Before generic check: clearer.
         check_unexpected_config_keys(
             self.config, self.default_config, name="web.static_pages", raise_exc=True
         )
@@ -94,34 +85,69 @@ class StaticPagesManager:
         self.web_target_path = self.web_base_path / "target"
         self.web_target_path.mkdir(exist_ok=True, parents=True)
 
+    def check_for_misplaced_publisher_configs(self):
+        # Publisher configs used to live directly in web.static_pages
+        misplaced = [
+            key
+            for key in self.config
+            if key in publisher_registry and key not in self.default_config
+        ]
+        if misplaced:
+            misplaced_str = ", ".join(f"'{key}'" for key in misplaced)
+            msg = (
+                f"\033[31;1m{misplaced_str} in web.static_pages\033[0m: "
+                f"publisher configs should be in web.static_pages.publishers"
+            )
+            logger.error(msg)  # module logger: self.logger is not set up yet.
+            raise UnexpectedKeysError(msg)
+
+    def check_for_unknown_publisher_configs(self, publisher_configs: dict):
+        unknown_publisher_configs = check_unexpected_config_keys(
+            publisher_configs.keys(),
+            publisher_registry.all(),
+            warn=False,
+            name="web.static_pages.publishers",
+        )
+        if len(unknown_publisher_configs):
+            unknown_str = ", ".join(f"'{x}'" for x in unknown_publisher_configs)
+            registered_str = (
+                ", ".join(f"'{x}'" for x in publisher_registry.all()) or "--empty--"
+            )
+            msg = (
+                f"\033[31;1mUnknown publisher config(s)\033[0m:\n    {unknown_str}\n"
+                f"Currently in registry:\n    {registered_str}\n"
+                f"Did you remember to register your publisher "
+                f"(and import it in aas2rto/web/publishers/__init__.py)?"
+            )
+            self.logger.error(msg)
+            raise UnknownPublisherError(msg)
+
     def initialize_publishers(self):
-        self.publishers: dict[str, PublisherProtocol] = {}
+        self.publishers: dict[str, BasePublisher] = {}
+        self.last_publisher_results: dict[str, PublisherResult] = {}
 
-        git_config: dict = self.config["git"] or {}  # .get(None, {}) gives 'None'...
-        use_git = git_config.pop("use", True)  # ...so this line failes.
-        git_publisher = None
-        if git_config and use_git:
-            git_publisher = GitPublisher(git_config, self.web_base_path)
-            self.publishers["git"] = git_publisher
-        else:
-            self.logger.info("not using git publisher")
+        # .get(name, {}) gives None for "name: " with no value in yaml, so 'or'
+        publisher_configs: dict = self.config["publishers"] or {}
+        self.check_for_unknown_publisher_configs(publisher_configs)
 
-        vercel_config: dict = self.config["vercel"] or {}
-        use_vercel = vercel_config.pop("use", True)
-        vercel_publisher = None
-        if vercel_config and use_vercel:
-            vercel_publisher = VercelPublisher(vercel_config, self.web_base_path)
-            self.publishers["vercel"] = vercel_publisher
-        else:
-            self.logger.info("not using vercel")
+        for publisher_name, PublisherClass in publisher_registry.all().items():
+            publisher_config: dict = publisher_configs.get(publisher_name) or {}
+            use_publisher = publisher_config.pop("use", True)
+            if publisher_config and use_publisher:
+                publisher = PublisherClass(publisher_config, self.web_base_path)
+                self.publishers[publisher_name] = publisher
+            else:
+                self.logger.info(f"not using {publisher_name} publisher")
 
+        git_publisher = self.publishers.get("git")
+        vercel_publisher = self.publishers.get("vercel")
         if git_publisher and vercel_publisher:
             if vercel_publisher.config.get("use_direct_deployment", False):
                 msg = (
                     "Static pages config:\n"
                     "    - \033[33;1mgit_publisher\033[0m\n"
                     "           AND\n"
-                    "    - \033[33[1mdirect_deployments with vercel_publisher\033[0m\n"
+                    "    - \033[33;1mdirect_deployments with vercel_publisher\033[0m\n"
                     "Is this correct?"
                 )
                 self.logger.error(msg)
@@ -392,4 +418,8 @@ class StaticPagesManager:
         # self.publish()
 
         for publisher_name, publisher in self.publishers.items():
-            publisher.perform_all_publisher_tasks()
+            result = publisher.perform_all_publisher_tasks()
+            self.last_publisher_results[publisher_name] = result
+            if not result.success:
+                msg = f"publisher '{publisher_name}' failed:\n    {result.detail}"
+                self.logger.warning(msg)

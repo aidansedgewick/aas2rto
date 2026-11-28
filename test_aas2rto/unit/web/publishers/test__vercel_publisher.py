@@ -7,6 +7,9 @@ from pathlib import Path
 from astropy.time import Time
 
 from aas2rto.exc import MissingKeysError, UnexpectedKeysError
+from aas2rto.utils.transport import RequestTracker
+from aas2rto.web.publishers.registry import publisher_registry
+from aas2rto.web.publishers.result import PublisherResult
 from aas2rto.web.publishers.vercel_publisher import (
     VercelPublisher,
     VercelProjectVerificationError,
@@ -339,7 +342,7 @@ class Test__Deployment:
         resp = patched_publisher.deploy()
 
         # Assert
-        resp.status_code == 200  # Not really sure how to test this one.
+        assert resp.status_code == 200  # Not really sure how to test this one.
 
 
 class Test__DeleteOldDeployments:
@@ -363,7 +366,7 @@ class Test__DeleteOldDeployments:
         monkeypatch.setattr(
             patched_publisher.vercel_client, "get_deployment_history", mock_deployments
         )
-        patched_publisher.config["max_deployments"] == 3
+        patched_publisher.config["max_deployments"] = 3
 
         # Act
         success, failed = patched_publisher.cleanup_old_deployments()
@@ -403,7 +406,7 @@ class Test__DeleteOldDeployments:
 
 
 class Test__Publish:
-    def test__test_publish(
+    def test__publish_writes_manifest(
         self, patched_publisher: VercelPublisher, web_base_path: Path
     ):
         # Arrange
@@ -412,3 +415,233 @@ class Test__Publish:
 
         # Act
         patched_publisher.publish()
+
+        # Assert
+        assert patched_publisher.manifest_filepath.exists()
+
+    def test__publish_returns_true_then_false(
+        self, patched_publisher: VercelPublisher, web_base_path: Path
+    ):
+        # Arrange
+        with open(web_base_path / "file01.txt", "w+") as f:
+            f.writelines(["line1"])
+
+        # Act
+        published_first = patched_publisher.publish()
+        published_second = patched_publisher.publish()
+
+        # Assert
+        assert published_first
+        assert not published_second  # Inside publish_interval
+
+    def test__failed_deployment_raises(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def failing_post(*args, **kwargs):
+            resp = MockResponse()
+            resp.status_code = 400
+            resp.reason = "Failure requested"
+            return resp
+
+        monkeypatch.setattr(requests.Session, "post", failing_post)
+
+        # Act
+        with pytest.raises(requests.HTTPError):
+            patched_publisher.publish()
+
+        # Assert
+        assert patched_publisher.last_publish_time > 0.0  # Still backs off.
+
+
+class Test__Registered:
+    def test__vercel_publisher_registered(self):
+        # Assert
+        assert publisher_registry.get("vercel") is VercelPublisher
+
+
+class Test__PerformAllPublisherTasks:
+    @pytest.fixture(autouse=True)
+    def no_deployment_history(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "get_deployment_history", lambda: []
+        )
+
+    def test__no_direct_deployment(self, patched_publisher: VercelPublisher):
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert isinstance(result, PublisherResult)
+        assert result.name == "vercel"
+        assert result.success
+        assert not result.published  # use_direct_deployment is False by default
+
+    def test__direct_deployment(self, patched_publisher: VercelPublisher):
+        # Arrange
+        patched_publisher.config["use_direct_deployment"] = True
+
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert result.success
+        assert result.published
+
+    def test__connection_error_gives_failed_result(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def cause_exception(*args, **kwargs):
+            raise requests.ConnectionError("no network")
+
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "get_deployment_history", cause_exception
+        )
+
+        # Act
+        result = patched_publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert not result.success
+        assert isinstance(result.exc, requests.ConnectionError)
+
+
+class Test__VercelClient:
+    def test__upload_single_file_own_session(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        closed_sessions = []
+
+        def record_close(self):
+            closed_sessions.append(self)
+
+        monkeypatch.setattr(requests.Session, "close", record_close)
+        payload = {"file": "file01.txt", "sha": "abc123", "data": b"line1"}
+
+        # Act
+        response = patched_publisher.vercel_client.upload_single_file(payload)
+
+        # Assert
+        assert response.status_code == 200
+        assert len(closed_sessions) == 1  # Made its own session, and closed it.
+
+    def test__deployment_history_follows_pages(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        requested_params = []
+
+        def mock_get_pages(self, url: str, params: dict = None, **kwargs):
+            requested_params.append(dict(params))  # copy: the dict is re-used!
+            if "until" not in params:
+                page = {"deployments": [{"uid": "a"}, {"uid": "b"}]}
+                page["pagination"] = {"next": 1234}
+            else:
+                page = {"deployments": [{"uid": "c"}], "pagination": {"next": None}}
+            resp = MockResponse()
+            resp.status_code = 200
+            resp._content = json.dumps(page).encode()
+            return resp
+
+        monkeypatch.setattr(requests.Session, "get", mock_get_pages)
+
+        # Act
+        records = patched_publisher.vercel_client.get_deployment_history()
+
+        # Assert
+        assert [record["uid"] for record in records] == ["a", "b", "c"]
+        assert "until" not in requested_params[0]
+        assert requested_params[1]["until"] == 1234
+
+    def test__deployment_history_failure_raises(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def mock_get_fails(self, url: str, **kwargs):
+            resp = MockResponse()
+            resp.status_code = 500
+            resp.reason = "Failure requested"
+            return resp
+
+        monkeypatch.setattr(requests.Session, "get", mock_get_fails)
+
+        # Act
+        with pytest.raises(requests.HTTPError):
+            patched_publisher.vercel_client.get_deployment_history()
+
+
+class Test__CleanupSkipsAndFailures:
+    def test__cleanup_skipped_within_interval(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        history_requests = []
+
+        def mock_deployments():
+            history_requests.append(1)
+            return []
+
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "get_deployment_history", mock_deployments
+        )
+        patched_publisher.cleanup_old_deployments()
+
+        # Act
+        success, failed = patched_publisher.cleanup_old_deployments()
+
+        # Assert
+        assert (success, failed) == ([], [])
+        assert len(history_requests) == 1  # Second call did not ask for history
+
+    def test__history_http_error_returns_empty(
+        self, patched_publisher: VercelPublisher, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def cause_exception():
+            raise requests.HTTPError("history failed")
+
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "get_deployment_history", cause_exception
+        )
+
+        # Act
+        success, failed = patched_publisher.cleanup_old_deployments()
+
+        # Assert
+        assert (success, failed) == ([], [])
+
+
+class Test__UploadStopsWhenUnsafe:
+    def test__no_uploads_when_tracker_unsafe(
+        self,
+        patched_publisher: VercelPublisher,
+        web_base_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Arrange
+        with open(web_base_path / "file01.txt", "w+") as f:
+            f.writelines(["line1"])
+
+        def never_safe(self):
+            return False
+
+        monkeypatch.setattr(RequestTracker, "safe_to_query", never_safe)
+        uploaded = []
+
+        def record_upload(payload, **kwargs):
+            uploaded.append(payload)
+
+        monkeypatch.setattr(
+            patched_publisher.vercel_client, "upload_single_file", record_upload
+        )
+
+        # Act
+        success, missing, failed = patched_publisher.upload_modified_files()
+
+        # Assert
+        assert uploaded == []  # Stopped before the first upload
+        assert set(success) == set()
