@@ -17,7 +17,13 @@ logger = getLogger(__name__.split(".")[-1])
 
 
 class SlackMessenger:
-    expected_kwargs = ("token", "channel_id")
+    required_config_parameters = ("token", "channel_id")
+    default_config = {}
+    expected_kwargs = (*required_config_parameters, *default_config.keys())
+    config_comments = {
+        "token": "Slack API token",
+        "channel_id": "ID of the channel to post to",
+    }
 
     def __init__(self, slack_config: dict):
         self.slack_config = slack_config
@@ -32,11 +38,15 @@ class SlackMessenger:
             raise ModuleNotFoundError(msg)
 
         missing_config_keys = check_missing_config_keys(
-            self.slack_config, self.expected_kwargs, name="slack_config", warn=False
+            self.slack_config,
+            self.required_config_parameters,
+            name="slack_config",
+            warn=False,
         )
         if missing_config_keys:
             msg = (
-                f"SlackMessenger config expects: \033[0m{self.expected_kwargs}\033[0m"
+                "SlackMessenger config requires: "
+                f"\033[0m{self.required_config_parameters}\033[0m"
                 f"\n    Missing keys \033[031;1m{missing_config_keys}\033[0m"
             )
             raise MissingRequiredConfigKeyError(msg)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 
 # import requests
@@ -31,7 +32,19 @@ class TelegramMessenger:
 
     http_url = "https://api.telegram.org"
 
-    expected_kwargs = ("token", "users", "sudoers", "users_file")
+    required_config_parameters = ("token",)
+    default_config = {
+        "users": {},
+        "sudoers": {},
+        "users_file": None,
+    }
+    expected_kwargs = (*required_config_parameters, *default_config.keys())
+    config_comments = {
+        "token": "Telegram bot token",
+        "users": "{chat_id: name} of the people to message",
+        "sudoers": "{chat_id: name}, also users. Receive crash reports",
+        "users_file": "Path to a YAML file of further users, re-read as it changes",
+    }
 
     def __init__(self, telegram_config: dict):
         self.telegram_config = telegram_config
@@ -55,9 +68,11 @@ class TelegramMessenger:
             logger.error(msg)
             raise MissingKeysError(msg)
 
-        users = self.telegram_config.get("users", {})
-        sudoers = self.telegram_config.get("sudoers", {})
-        users_file = self.telegram_config.get("users_file", None)
+        config = copy.deepcopy(self.default_config)  # Not shared between instances
+        config.update(self.telegram_config)
+        users = config["users"]
+        sudoers = config["sudoers"]
+        users_file = config["users_file"]
 
         if isinstance(users, int):
             users = [users]
@@ -93,6 +108,13 @@ class TelegramMessenger:
             self.users_file = Path(users_file)
         else:
             self.users_file = None
+
+        if not self.users and self.users_file is None:
+            msg = (
+                "telegram config has no users, sudoers or users_file: "
+                "no-one to message"
+            )
+            logger.warning(msg)
 
         # self.bot = None
         try:
