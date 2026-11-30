@@ -29,33 +29,37 @@ class GitPublisher(BasePublisher):
         "publish_interval": 1800.0,
         "branch": "main",
         "deploy_key_path": default_deploy_key_path,
+        "use_remote": True,
     }
     required_config_parameters = (
-        "user_email",
+        "user_email",  # Still required with use_remote: False - commits need it.
         "remote_url",
         "remote_name",
     )
+    remote_config_parameters = ("remote_url", "remote_name")  # Not needed if local.
     expected_config_parameters = (*required_config_parameters, *default_config.keys())
     config_comments = {
         "user_email": "Email for the commits",
         "remote_url": "Repo to push to, eg. 'git@github.com:<user>/<repo>.git'",
         "remote_name": "Name for the remote, eg. 'origin'",
-        "publish_interval": "Min time between pushes [s]",
-        "branch": "Branch to force-push to (its history is replaced)",
+        "publish_interval": "Min time between publishes (commits) [s]",
+        "branch": "Branch to commit on, and force-push to (its history is replaced)",
         "deploy_key_path": "Private key with write access to the repo",
+        "use_remote": "Push to remote. If False: commit only, remote params not needed",
     }
 
     def __init__(self, config: dict, web_base_path: Path):
 
         self.config = copy.deepcopy(self.default_config)
         self.config.update(config)
+        self.use_remote = self.config["use_remote"]
 
         # Some checks on deploy key
         deploy_key_path = self.config.get("deploy_key_path", None)
         if deploy_key_path is None:
             deploy_key_path = self.default_deploy_key_path
         self.config["deploy_key_path"] = Path(deploy_key_path).expanduser()
-        if not self.config["deploy_key_path"].exists():
+        if self.use_remote and not self.config["deploy_key_path"].exists():
             msg = (
                 f"No deploy key found at {deploy_key_path}.\n"
                 f"Generate one (no passphrase) with:\n"
@@ -71,9 +75,16 @@ class GitPublisher(BasePublisher):
             name="web.static_pages.publishers.git",
             raise_exc=True,
         )
+        required_config_parameters = self.required_config_parameters
+        if not self.use_remote:
+            required_config_parameters = tuple(
+                key
+                for key in required_config_parameters
+                if key not in self.remote_config_parameters
+            )
         check_missing_config_keys(
             self.config,
-            self.required_config_parameters,
+            required_config_parameters,
             name="web.static_pages.publishers.git",
             raise_exc=True,
         )
@@ -88,7 +99,10 @@ class GitPublisher(BasePublisher):
         git_branch = self.config["branch"]
 
         git_dir = self.web_base_path / ".git"
-        if not git_dir.exists():
+        if not git_dir.exists() and not self.use_remote:
+            logger.info("use_remote=False: no clone, initialise local repo")
+            self.init_new_git_repo()
+        elif not git_dir.exists():
             try:
                 logger.info("first try to clone an existing repo (at depth=1)...")
                 self.clone_existing_repo()
@@ -98,6 +112,9 @@ class GitPublisher(BasePublisher):
         else:
             logger.info("'.git' already initialised - use existing")
             self.git_repo_status = "existing"  # 'cloned' or 'new_init' set above...
+
+        if not self.use_remote:
+            return
 
         # Check if remote is known - if not add remote
         git_remote_cmd = f"git -C {self.web_base_path} remote -v"
@@ -161,7 +178,8 @@ class GitPublisher(BasePublisher):
         try:
             self._git_add_all()
             self._git_commit()
-            self._git_push()
+            if self.use_remote:
+                self._git_push()
         finally:
             # Set even on failure: back off for publish_interval before retrying.
             self.last_publish_time = time.time()  # NOT perf_counter, resets at boot.
@@ -206,7 +224,12 @@ class GitPublisher(BasePublisher):
             logger.error(msg)
             return PublisherResult(name=self.name, success=False, exc=e, detail=msg)
 
-        detail = None if published else "skip: publish_interval not elapsed"
+        if not published:
+            detail = "skip: publish_interval not elapsed"
+        elif not self.use_remote:
+            detail = "committed only: use_remote=False"
+        else:
+            detail = None
         return PublisherResult(
             name=self.name, success=True, published=published, detail=detail
         )
