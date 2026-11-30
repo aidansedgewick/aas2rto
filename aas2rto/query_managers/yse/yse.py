@@ -85,6 +85,18 @@ class YSEQueryManager(LightcurveQueryManager):
         "max_failed_queries": 10,
         "max_query_time": 300.0,
     }
+    required_config_parameters = ("credentials",)
+    config_comments = {
+        "credentials": "{'username': <>, 'password': <>}",
+        "explorer_queries": (
+            "Optional: {name: {query_id: <>, target_id_key: <>, ra_key: <>, "
+            "dec_key: <>, comparison_key: <>}} of YSE explorer queries"
+        ),
+        "explorer_query_interval": "Min time between explorer queries [days]",
+        "lightcurve_update_interval": "Unused, for now",
+        "max_failed_queries": "Quit after this many failed queries",
+        "max_query_time": "Stop querying after this long in total [s]",
+    }
 
     required_credential_keys = ("username", "password")
     required_explorer_query_keys = (

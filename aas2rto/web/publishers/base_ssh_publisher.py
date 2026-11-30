@@ -41,6 +41,15 @@ class BaseSshPublisher(BasePublisher):
         "verify_connection": True,
     }
     required_config_parameters = ("remote_destination",)
+    config_comments = {
+        "remote_destination": "'[user@]host:path'. host can be an ssh alias",
+        "publish_interval": "Min time between publishes [s]",
+        "ssh_key_path": "Private key. If null, ssh config/defaults apply",
+        "ssh_port": "If null, ssh config/defaults apply",
+        "ssh_config_path": "If null, ssh reads ~/.ssh/config",
+        "io_timeout_seconds": "Give up on connecting or a stalled transfer [s]",
+        "verify_connection": "Check the destination works at start-up",
+    }
 
     def __init__(self, config: dict, web_base_path: Path):
 

@@ -62,18 +62,22 @@ class AtlasQueryManager(LightcurveQueryManager):
         "query_lightcurve_age": 2.0,
         "query_minimum_score": 0.0,
     }
+    required_config_parameters = ("credentials",)
     config_comments = {
-        "credentials": "**REQUIRED**: {'token': <>} OR {'username': <>, 'password': <>}",
+        "credentials": "{'token': <>} or {'username': <>, 'password': <>}",
         # "alt_id_priority": f"Naming preference for LCs, default={DEFAULT_ID_PRIORITY}",
-        "project_identifier": f"A unique string for this project eg. 'bright_sne_ia'",
-        "lightcurve_query_lookback": "How long [DAYS] should LCs query in the past?",
-        "max_submitted": "How many queries (per project!!) in queue at once? MAX~25",
-        "max_query_time": "Quit after queries that take longer than x [SEC]",
-        "timeout": "<unused> - for now",
-        "query_faint_limit": "If last data fainter than x [MAG], don't submit query",
-        "query_stale_limit": "If no data more recent than x [DAYS], don't submit query",
-        "query_lightcurve_age": "If last query less x [DAYS] ago, don't requery",
-        "query_minimum_score": "Skip targets if last science_score less than x",
+        "project_identifier": (
+            "Unique name for this project, eg. 'bright_sne_ia' "
+            "[default: project directory name]"
+        ),
+        "lightcurve_query_lookback": "How far back to query lightcurves [days]",
+        "max_submitted": "Max queries in the queue at once, per project (max ~25)",
+        "max_query_time": "Stop querying after this long in total [s]",
+        "timeout": "Unused, for now",
+        "query_faint_limit": "Don't query if last data is fainter than this [mag]",
+        "query_stale_limit": "Don't query if last data is older than this [days]",
+        "query_lightcurve_age": "Skip re-query if last query is newer than this [days]",
+        "query_minimum_score": "Skip targets if last science_score is below this",
     }
     required_directories = ("lightcurves",)
 

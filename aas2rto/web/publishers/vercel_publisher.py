@@ -232,6 +232,24 @@ class VercelPublisher(BasePublisher):
         "max_failed_cleanups": 5,
         "cleanup_interval": 3600.0,
     }
+    required_config_parameters = ("project_token", "project_name")
+    config_comments = {
+        "project_token": "Vercel API token",
+        "project_name": "Name of the Vercel project",
+        "use_direct_deployment": (
+            "Upload and deploy from here. If false, only delete old deployments "
+            "(eg. if Vercel deploys from your git repo)"
+        ),
+        "deployment_name": "Vercel target, eg. 'production'",
+        "manifest_filestem": "Name of the JSON record of uploaded files",
+        "verify_project": "Check the project exists at start-up",
+        "max_failed_uploads": "Stop uploading after this many failed files",
+        "max_upload_attempts": "Attempts per file before it counts as failed",
+        "publish_interval": "Min time between deployments [s]",
+        "max_deployments": "Keep this many deployments, delete older",
+        "max_failed_cleanups": "Stop clean-up after this many failed deletes",
+        "cleanup_interval": "Min time between clean-ups [s]",
+    }
 
     def __init__(self, config: dict, web_base_path: Path):
         self.config = self.default_config.copy()

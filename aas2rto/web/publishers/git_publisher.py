@@ -28,14 +28,22 @@ class GitPublisher(BasePublisher):
     default_config = {
         "publish_interval": 1800.0,
         "branch": "main",
+        "deploy_key_path": default_deploy_key_path,
     }
-    required_git_parameters = (
+    required_config_parameters = (
         "user_email",
         "remote_url",
         "remote_name",
-        "deploy_key_path",
     )
-    expected_config_parameters = (*required_git_parameters, *default_config.keys())
+    expected_config_parameters = (*required_config_parameters, *default_config.keys())
+    config_comments = {
+        "user_email": "Email for the commits",
+        "remote_url": "Repo to push to, eg. 'git@github.com:<user>/<repo>.git'",
+        "remote_name": "Name for the remote, eg. 'origin'",
+        "publish_interval": "Min time between pushes [s]",
+        "branch": "Branch to force-push to (its history is replaced)",
+        "deploy_key_path": "Private key with write access to the repo",
+    }
 
     def __init__(self, config: dict, web_base_path: Path):
 
@@ -65,7 +73,7 @@ class GitPublisher(BasePublisher):
         )
         check_missing_config_keys(
             self.config,
-            self.required_git_parameters,
+            self.required_config_parameters,
             name="web.static_pages.publishers.git",
             raise_exc=True,
         )

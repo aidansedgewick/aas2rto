@@ -30,6 +30,13 @@ class RsyncPublisher(BaseSshPublisher):
         "keep_partial_files": False,
         "rsync_executable": "rsync",
     }
+    config_comments = {
+        **BaseSshPublisher.config_comments,
+        "remote_destination": "'[user@]host:path', or a local path",
+        "delete_extraneous_files": "Delete remote files not in the local web dir",
+        "keep_partial_files": "Keep partial files to resume (rsync --partial)",
+        "rsync_executable": "rsync command, or the path to it",
+    }
 
     def prepare_destination(self) -> None:
         remote_destination: str = self.config["remote_destination"]
