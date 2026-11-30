@@ -23,6 +23,17 @@ def git_config(tmp_path: Path):
 
 
 @pytest.fixture
+def local_git_config(tmp_path: Path):
+    # No remote params, and a deploy key that does NOT exist.
+    return {
+        "user_email": "user@example.com",
+        "branch": "some_branch",
+        "deploy_key_path": tmp_path / "missing_deploy_key",
+        "use_remote": False,
+    }
+
+
+@pytest.fixture
 def web_base_path(tmp_path: Path):
     p = tmp_path / "static"
     p.mkdir()
@@ -337,3 +348,141 @@ class Test__PerformAllPublisherTasks:
 
         # Assert
         assert patched_publisher.last_publish_time > 0.0  # Wait publish_interval.
+
+
+class Test__UseRemoteDefault:
+    def test__use_remote_true_by_default(self, patched_publisher: GitPublisher):
+        # Assert
+        assert patched_publisher.use_remote is True
+
+    @pytest.mark.parametrize("remote_key", ["remote_url", "remote_name"])
+    def test__missing_remote_key_raises_by_default(
+        self, git_config: dict, web_base_path: Path, remote_key: str
+    ):
+        # Arrange
+        git_config.pop(remote_key)
+
+        # Act
+        with pytest.raises(MissingKeysError):
+            GitPublisher(git_config, web_base_path)
+
+
+class Test__LocalOnly:
+    def test__init_without_remote_params(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Act
+        publisher = GitPublisher(local_git_config, web_base_path)
+
+        # Assert
+        assert publisher.use_remote is False
+        assert "remote_url" not in publisher.config
+        assert "remote_name" not in publisher.config
+
+    def test__missing_deploy_key_allowed(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Arrange
+        assert not local_git_config["deploy_key_path"].exists()
+
+        # Act
+        GitPublisher(local_git_config, web_base_path)  # No FileNotFoundError
+
+    def test__missing_user_email_raises(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Arrange
+        local_git_config.pop("user_email")
+
+        # Act
+        with pytest.raises(MissingKeysError):
+            GitPublisher(local_git_config, web_base_path)
+
+    def test__remote_params_still_accepted(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Arrange - eg. temporarily switching off pushing, without editing the rest.
+        local_git_config["remote_url"] = "git@github.com/example/example"
+        local_git_config["remote_name"] = "origin"
+
+        # Act
+        GitPublisher(local_git_config, web_base_path)  # No UnexpectedKeysError
+
+    def test__no_clone_or_remote_on_init(
+        self,
+        local_git_config: dict,
+        web_base_path: Path,
+        captured_commands: list,
+    ):
+        # Act
+        publisher = GitPublisher(local_git_config, web_base_path)
+
+        # Assert
+        assert publisher.git_repo_status == "new_init"
+        subcommands = [command[3] for command in captured_commands]
+        assert "init" in subcommands
+        assert "clone" not in [command[1] for command in captured_commands]
+        assert "remote" not in subcommands
+
+    def test__existing_repo_no_remote_check(
+        self,
+        local_git_config: dict,
+        web_base_path: Path,
+        captured_commands: list,
+    ):
+        # Arrange
+        (web_base_path / ".git").mkdir()
+
+        # Act
+        publisher = GitPublisher(local_git_config, web_base_path)
+
+        # Assert
+        assert publisher.git_repo_status == "existing"
+        assert captured_commands == []
+
+    def test__publish_commits_without_push(
+        self,
+        local_git_config: dict,
+        web_base_path: Path,
+        captured_commands: list,
+    ):
+        # Arrange
+        publisher = GitPublisher(local_git_config, web_base_path)
+        captured_commands.clear()  # Only look at publish() commands
+
+        # Act
+        has_published = publisher.publish()
+
+        # Assert
+        assert has_published
+        subcommands = [command[3] for command in captured_commands]
+        assert subcommands == ["add", "commit"]
+
+    def test__perform_tasks_published_means_committed(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Arrange
+        publisher = GitPublisher(local_git_config, web_base_path)
+
+        # Act
+        result = publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert result.success
+        assert result.published  # Committed, not pushed.
+        assert "use_remote=False" in result.detail
+
+    def test__local_publish_waits_for_interval(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Arrange
+        publisher = GitPublisher(local_git_config, web_base_path)
+        publisher.perform_all_publisher_tasks()
+
+        # Act
+        result = publisher.perform_all_publisher_tasks()
+
+        # Assert
+        assert result.success
+        assert not result.published
+        assert result.detail.startswith("skip")
