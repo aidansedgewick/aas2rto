@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 
 import telegram
 
-from aas2rto.exc import MissingKeysError
+from aas2rto.exc import ConfigError, DeprecatedConfigKeyWarning, MissingKeysError
 from aas2rto.messaging.telegram_messenger import TelegramMessenger
 
 
@@ -28,12 +28,12 @@ class Test__TelegramInit:
 
         # Assert
         assert set(msgr.users.keys()) == set([101, 102, 901])
-        assert set(msgr.sudoers.keys()) == set([901])
+        assert set(msgr.admins.keys()) == set([901])
 
     def test__users_is_int(self, telegram_config: dict):
         # Arrange
         telegram_config["users"] = 201
-        telegram_config["sudoers"] = 801
+        telegram_config["admins"] = 801
 
         # Act
         msgr = TelegramMessenger(telegram_config)
@@ -41,10 +41,30 @@ class Test__TelegramInit:
         # Assert
         assert set(msgr.users.keys()) == set([201, 801])
         assert msgr.users[201] == "unknown_user"
-        assert msgr.users[801] == "unknown_sudoer"
+        assert msgr.users[801] == "unknown_admin"
 
-        assert set(msgr.sudoers.keys()) == set([801])
-        assert msgr.sudoers[801] == "unknown_sudoer"
+        assert set(msgr.admins.keys()) == set([801])
+        assert msgr.admins[801] == "unknown_admin"
+
+    def test__deprecated_sudoers_warns(self, telegram_config: dict):
+        # Arrange
+        telegram_config["sudoers"] = telegram_config.pop("admins")
+
+        # Act
+        with pytest.warns(DeprecatedConfigKeyWarning):
+            msgr = TelegramMessenger(telegram_config)
+
+        # Assert
+        assert set(msgr.admins.keys()) == set([901])
+        assert "sudoers" in telegram_config  # user's config not modified
+
+    def test__sudoers_and_admins_raises(self, telegram_config: dict):
+        # Arrange
+        telegram_config["sudoers"] = {902: "admin2"}
+
+        # Act
+        with pytest.raises(ConfigError):
+            TelegramMessenger(telegram_config)
 
     def test__no_token_raises(self, telegram_config: dict):
         # Arrange
@@ -338,9 +358,9 @@ class Test__MessageUsers:
         assert len(exc) == 1
         assert f"Image img003.png missing!" in exc[0]
 
-    def test__send_to_sudoers(self, telegram_msgr: TelegramMessenger, tmp_path: Path):
+    def test__send_to_admins(self, telegram_msgr: TelegramMessenger, tmp_path: Path):
         # Act
-        sent, exc = telegram_msgr.message_users(users="sudoers", texts="some message")
+        sent, exc = telegram_msgr.message_users(users="admins", texts="some message")
 
         # Assert
         assert len(sent) == 1

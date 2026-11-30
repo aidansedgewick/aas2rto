@@ -131,10 +131,10 @@ class Test__MsgMgrInit:
             mgr = MessagingManager(msg_mgr_config, tlookup, path_mgr)
 
 
-class Test__SudoMessages:
-    def test__message_sudoers(self, msg_mgr: MessagingManager):
+class Test__AdminMessages:
+    def test__message_admins(self, msg_mgr: MessagingManager):
         # Act
-        sent, exc = msg_mgr.send_sudo_messages(texts="some message")
+        sent, exc = msg_mgr.send_admin_messages(texts="some message")
 
         # Assert
         assert len(sent) == 1
@@ -145,7 +145,7 @@ class Test__SudoMessages:
         msg_mgr.telegram_messenger = None
 
         # Act
-        sent, exc = msg_mgr.send_sudo_messages(texts="blah")
+        sent, exc = msg_mgr.send_admin_messages(texts="blah")
 
         # Assert
         assert len(sent) == 0

@@ -105,10 +105,10 @@ class MessagingManager:
                 raise NotImplementedError(f"No messenger {msgr_name}")
             self.messengers[msgr_name] = msgr
 
-    def send_sudo_messages(self, texts):
+    def send_admin_messages(self, texts):
         if self.telegram_messenger is not None:
             sent, exc = self.telegram_messenger.message_users(
-                texts=texts, users="sudoers"
+                texts=texts, users="admins"
             )
             return sent, exc
         return [], []
@@ -200,7 +200,7 @@ class MessagingManager:
 
     def send_crash_reports(self, text: str = None):
         """
-        Convenience method for sending most recent traceback via telegram to sudoers.
+        Convenience method for sending most recent traceback via telegram to admins.
 
         Parameters
         ----------
@@ -214,6 +214,6 @@ class MessagingManager:
         tr = text + [traceback.format_exc()]
         logger.error("\n" + "\n".join(tr))
         if self.telegram_messenger is not None:
-            sent, exc = self.telegram_messenger.message_users(users="sudoers", texts=tr)
+            sent, exc = self.telegram_messenger.message_users(users="admins", texts=tr)
             return sent, exc
         return [], []

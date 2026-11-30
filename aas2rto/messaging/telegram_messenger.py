@@ -15,7 +15,10 @@ from astropy.time import Time
 
 from aas2rto.exc import MissingKeysError, MissingMediaWarning
 from aas2rto.utils.common import chunk_list
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import (
+    check_unexpected_config_keys,
+    replace_deprecated_config_keys,
+)
 
 try:
     import telegram
@@ -35,19 +38,22 @@ class TelegramMessenger:
     required_config_parameters = ("token",)
     default_config = {
         "users": {},
-        "sudoers": {},
+        "admins": {},
         "users_file": None,
     }
     expected_kwargs = (*required_config_parameters, *default_config.keys())
+    deprecated_config_keys = {"sudoers": "admins"}  # {old_key: new_key}
     config_comments = {
         "token": "Telegram bot token",
         "users": "{chat_id: name} of the people to message",
-        "sudoers": "{chat_id: name}, also users. Receive crash reports",
+        "admins": "{chat_id: name}, also users. Receive crash reports",
         "users_file": "Path to a YAML file of further users, re-read as it changes",
     }
 
     def __init__(self, telegram_config: dict):
-        self.telegram_config = telegram_config
+        self.telegram_config = replace_deprecated_config_keys(
+            telegram_config, self.deprecated_config_keys, name="messaging.telegram"
+        )
         check_unexpected_config_keys(
             self.telegram_config,
             self.expected_kwargs,
@@ -71,7 +77,7 @@ class TelegramMessenger:
         config = copy.deepcopy(self.default_config)  # Not shared between instances
         config.update(self.telegram_config)
         users = config["users"]
-        sudoers = config["sudoers"]
+        admins = config["admins"]
         users_file = config["users_file"]
 
         if isinstance(users, int):
@@ -86,23 +92,23 @@ class TelegramMessenger:
             users = {u: "unknown_user" for u in users}
         self.users = users
 
-        if isinstance(sudoers, int):
-            sudoers = [sudoers]
+        if isinstance(admins, int):
+            admins = [admins]
 
-        if isinstance(sudoers, list):
-            sudoers = {u: self.users.get(u, "unknown_sudoer") for u in sudoers}
-            unknown_sudoers = [
-                uid for uid, name in sudoers.items() if name == "unknown_sudoer"
+        if isinstance(admins, list):
+            admins = {u: self.users.get(u, "unknown_admin") for u in admins}
+            unknown_admins = [
+                uid for uid, name in admins.items() if name == "unknown_admin"
             ]
-            if len(unknown_sudoers) > 0:
+            if len(unknown_admins) > 0:
                 msg = (
-                    f"unknown_sudoers: {unknown_sudoers}"
-                    "in telegram config 'sudoers', use a dict to give names!"
-                    f"\n    eg. 01234567: 'sudoer_name'"
+                    f"unknown_admins: {unknown_admins} "
+                    "in telegram config 'admins', use a dict to give names!"
+                    f"\n    eg. 01234567: 'admin_name'"
                 )
                 logger.warning(msg)
-        self.sudoers = sudoers
-        self.users.update(self.sudoers)
+        self.admins = admins
+        self.users.update(self.admins)
 
         if users_file is not None:
             self.users_file = Path(users_file)
@@ -111,7 +117,7 @@ class TelegramMessenger:
 
         if not self.users and self.users_file is None:
             msg = (
-                "telegram config has no users, sudoers or users_file: "
+                "telegram config has no users, admins or users_file: "
                 "no-one to message"
             )
             logger.warning(msg)
@@ -260,8 +266,8 @@ class TelegramMessenger:
 
         if users is None:
             users = self.get_users()
-        if users in ["sudoers", "sudo"]:
-            users = self.sudoers
+        if users == "admins":
+            users = self.admins
 
         if isinstance(img_paths, str):
             img_paths = Path(img_paths)
@@ -301,17 +307,17 @@ class TelegramMessenger:
         if len(exceptions) > 0:
             execption_str = "\n    and\n".join(e for e in exceptions)
             err_msg = "During message_users:\n\n" + execption_str
-            for sudoer, user_label in self.sudoers.items():
+            for admin, user_label in self.admins.items():
                 try:
-                    self.send_to_user(sudoer, texts=err_msg)
+                    self.send_to_user(admin, texts=err_msg)
                 except Exception as e:
                     tr = traceback.format_exc()
                     logger.warning(
-                        f"Exception while sending error report to telegram sudoer"
-                        f" {sudoer} ({user_label})! {e}\n{tr}"
+                        f"Exception while sending error report to telegram admin"
+                        f" {admin} ({user_label})! {e}\n{tr}"
                     )
         return sent_messages, exceptions
 
     # def send_crash_report(self, info: str = None, t_ref: Time = None):
     #    tr = traceback.format_exc()
-    #    self.message_users(users="sudoers", texts=[info, tr])
+    #    self.message_users(users="admins", texts=[info, tr])
