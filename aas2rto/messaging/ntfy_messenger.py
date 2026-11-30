@@ -24,6 +24,7 @@ def encode_header_value(value: str) -> str:
     which ntfy decodes."""
     if value.isascii():
         return value
+    # email.header.Header is the stdlib's RFC 2047 encoder (http.client sends latin-1)
     return Header(value, "utf-8").encode()
 
 
