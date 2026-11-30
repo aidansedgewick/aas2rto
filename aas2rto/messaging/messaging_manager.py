@@ -1,3 +1,5 @@
+from __future__ import annotations  # Must be first import
+
 import time
 import traceback
 from collections import defaultdict
