@@ -707,7 +707,7 @@ class TargetSelector:
             f"observatory_scoring_function:\n    {observatory_scoring_function.__name__}\n"
         )
         logger.info("sending startup message")
-        self.messaging_manager.send_sudo_messages(texts=msg)
+        self.messaging_manager.send_admin_messages(texts=msg)
 
         print_ascii_banner()
 

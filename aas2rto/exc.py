@@ -99,6 +99,13 @@ class UnexpectedKeysWarning(ConfigWarning):
     pass
 
 
+class DeprecatedConfigKeyWarning(ConfigWarning, FutureWarning):
+    """FutureWarning, not DeprecationWarning: DeprecationWarning is hidden by default
+    outside __main__, and these are meant for whoever writes the config."""
+
+    pass
+
+
 # === Target/data warnings
 
 

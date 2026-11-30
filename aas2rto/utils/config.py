@@ -7,6 +7,7 @@ from typing import Iterable
 
 from aas2rto.exc import (
     ConfigError,
+    DeprecatedConfigKeyWarning,
     MissingKeysError,
     MissingKeysWarning,
     UnexpectedKeysError,
@@ -135,3 +136,36 @@ def check_missing_config_keys(
             logger.warning(msg)
             warnings.warn(MissingKeysWarning(msg))
     return list(missing_keys)
+
+
+def replace_deprecated_config_keys(
+    config: dict, deprecated_keys: dict[str, str], name: str = None
+) -> dict:
+    """Return a copy of config with each deprecated key renamed to its replacement.
+
+    Warns (DeprecatedConfigKeyWarning) for each deprecated key found.
+    Raises ConfigError if both the deprecated key and its replacement are given.
+    Does not modify config.
+
+    Parameters
+    ----------
+    config : dict
+    deprecated_keys : dict[str, str]
+        {old_key: new_key}
+    name : str, optional
+        where config is, eg. 'messaging.telegram'. Used in messages.
+    """
+    location = f" in {name}" if name is not None else ""
+    config = dict(config)
+    for old_key, new_key in deprecated_keys.items():
+        if old_key not in config:
+            continue
+        if new_key in config:
+            msg = f"give only one of '{new_key}' or deprecated '{old_key}'{location}"
+            logger.error(msg)
+            raise ConfigError(msg)
+        msg = f"'{old_key}'{location} is deprecated: rename it to '{new_key}'"
+        logger.warning(msg)
+        warnings.warn(DeprecatedConfigKeyWarning(msg), stacklevel=2)
+        config[new_key] = config.pop(old_key)
+    return config

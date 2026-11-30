@@ -631,7 +631,7 @@ def telegram_config():
     return {
         "token": "abcdef",
         "users": {101: "user1", 102: "user2"},
-        "sudoers": {901: "sudoer1"},
+        "admins": {901: "admin1"},
     }
 
 
