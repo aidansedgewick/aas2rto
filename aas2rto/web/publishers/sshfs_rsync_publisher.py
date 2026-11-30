@@ -33,6 +33,12 @@ class SshfsRsyncPublisher(RsyncPublisher):
         "sshfs_executable": "sshfs",
     }
     required_config_parameters = ("remote_destination", "sshfs_mount_path")
+    config_comments = {
+        **RsyncPublisher.config_comments,
+        "remote_destination": "'[user@]host:path'. host can be an ssh alias",
+        "sshfs_mount_path": "Empty local directory to mount the remote at",
+        "sshfs_executable": "sshfs command, or the path to it",
+    }
 
     def prepare_destination(self) -> None:
         super().prepare_destination()  # rsync on PATH, no daemon destination

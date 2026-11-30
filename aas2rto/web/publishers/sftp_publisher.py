@@ -30,6 +30,11 @@ class SftpPublisher(BaseSshPublisher):
         "delete_extraneous_files": False,
         "lftp_executable": "lftp",
     }
+    config_comments = {
+        **BaseSshPublisher.config_comments,
+        "delete_extraneous_files": "Delete remote files not in the local web dir",
+        "lftp_executable": "lftp command, or the path to it",
+    }
 
     def prepare_destination(self) -> None:
         if self.remote_host is None:

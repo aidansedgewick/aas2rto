@@ -42,6 +42,11 @@ class StaticPagesManager:
         "redirects": True,
         "publishers": None,  # One (optional) section per registered publisher
     }
+    config_comments = {
+        "publish_interval": "Unused, for now",
+        "minimum_score": "Skip pages for targets with a science score below this",
+        "redirects": "Also write a page for each alt. ID, redirecting to the target",
+    }
 
     def __init__(
         self, config: dict, outputs_manager: OutputsManager, path_manager: PathManager

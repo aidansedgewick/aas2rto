@@ -36,6 +36,14 @@ class GitPublisher(BasePublisher):
         "remote_name",
     )
     expected_config_parameters = (*required_config_parameters, *default_config.keys())
+    config_comments = {
+        "user_email": "Email for the commits",
+        "remote_url": "Repo to push to, eg. 'git@github.com:<user>/<repo>.git'",
+        "remote_name": "Name for the remote, eg. 'origin'",
+        "publish_interval": "Min time between pushes [s]",
+        "branch": "Branch to force-push to (its history is replaced)",
+        "deploy_key_path": "Private key with write access to the repo",
+    }
 
     def __init__(self, config: dict, web_base_path: Path):
 
