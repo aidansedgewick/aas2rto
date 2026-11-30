@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from aas2rto import exc
@@ -15,17 +17,19 @@ from aas2rto.messaging.registry import (
 
 
 @pytest.fixture
-def mock_registry():
+def mock_registry() -> MessengerRegistry:
     return MessengerRegistry()
 
 
 class MockMessenger(BaseMessenger):
     name = "mock_messenger"
 
-    def format_link(self, link, text="", prefix="https://"):
+    def format_link(self, link: str, text: str = "", prefix: str = "https://") -> str:
         return f"{prefix}{link}"
 
-    def send_messages(self, texts=None, img_paths=None):
+    def send_messages(
+        self, texts: str | list[str] = None, img_paths: Path | list[Path] = None
+    ) -> MessengerResult:
         return MessengerResult(name=self.name, success=True)
 
 
@@ -33,6 +37,10 @@ class Test__MessengerRegistrySingleton:
     def test__singleton_instance(self):
         # Assert
         assert isinstance(messenger_registry, MessengerRegistry)
+
+    def test__singleton_has_messengers_registered(self):
+        # Assert
+        assert "ntfy" in messenger_registry
 
 
 class Test__RegisteringNew:
@@ -51,10 +59,14 @@ class Test__RegisteringNew:
         class DecoratedMockMessenger(BaseMessenger):
             name = "mock_messenger"
 
-            def format_link(self, link, text="", prefix="https://"):
+            def format_link(
+                self, link: str, text: str = "", prefix: str = "https://"
+            ) -> str:
                 return f"{prefix}{link}"
 
-            def send_messages(self, texts=None, img_paths=None):
+            def send_messages(
+                self, texts: str | list[str] = None, img_paths: Path | list[Path] = None
+            ) -> MessengerResult:
                 return MessengerResult(name=self.name, success=True)
 
         # Assert
@@ -111,10 +123,14 @@ class Test__RegisteringNew:
     def test__register_no_name_messenger_fails(self, mock_registry: MessengerRegistry):
         # Arrange
         class NoNameMessenger(BaseMessenger):
-            def format_link(self, link, text="", prefix="https://"):
+            def format_link(
+                self, link: str, text: str = "", prefix: str = "https://"
+            ) -> str:
                 return f"{prefix}{link}"
 
-            def send_messages(self, texts=None, img_paths=None):
+            def send_messages(
+                self, texts: str | list[str] = None, img_paths: Path | list[Path] = None
+            ) -> MessengerResult:
                 return MessengerResult(name="no_name", success=True)
 
         # Assert
@@ -126,7 +142,9 @@ class Test__RegisteringNew:
         class NoSendMessenger(BaseMessenger):
             name = "no_send"
 
-            def format_link(self, link, text="", prefix="https://"):
+            def format_link(
+                self, link: str, text: str = "", prefix: str = "https://"
+            ) -> str:
                 return f"{prefix}{link}"
 
         # Assert
@@ -138,7 +156,9 @@ class Test__RegisteringNew:
         class NoFormatLinkMessenger(BaseMessenger):
             name = "no_format_link"
 
-            def send_messages(self, texts=None, img_paths=None):
+            def send_messages(
+                self, texts: str | list[str] = None, img_paths: Path | list[Path] = None
+            ) -> MessengerResult:
                 return MessengerResult(name=self.name, success=True)
 
         # Assert
