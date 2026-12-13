@@ -12,6 +12,9 @@ import matplotlib.pyplot as plt
 import telegram
 
 from aas2rto.exc import ConfigError, DeprecatedConfigKeyWarning, MissingKeysError
+from aas2rto.messaging.base import BaseMessenger
+from aas2rto.messaging.registry import messenger_registry
+from aas2rto.messaging.result import MessengerResult
 from aas2rto.messaging.telegram_messenger import TelegramMessenger
 
 
@@ -390,3 +393,125 @@ class Test__MessageUsers:
         # Act
         with pytest.warns(UserWarning):
             telegram_msgr.message_users([101], texts=["exc will be caught!"])
+
+
+class Test__TelegramBaseMessenger:
+    def test__is_registered_base_messenger(self, telegram_msgr: TelegramMessenger):
+        # Assert
+        assert isinstance(telegram_msgr, BaseMessenger)
+        assert messenger_registry.get("telegram") is TelegramMessenger
+
+    def test__format_link(self, telegram_msgr: TelegramMessenger):
+        # Act
+        link = telegram_msgr.format_link("example.com/T00", text="T00")
+
+        # Assert
+        assert link == "<a href='https://example.com/T00'>T00</a>"
+
+
+class Test__SendMessages:
+    def test__all_users_sent(self, telegram_msgr: TelegramMessenger):
+        # Act
+        result = telegram_msgr.send_messages(texts="a message")
+
+        # Assert
+        assert isinstance(result, MessengerResult)
+        assert result.name == "telegram"
+        assert result.success
+        assert result.sent
+        assert result.detail is None
+
+    def test__nothing_to_send(self, telegram_msgr: TelegramMessenger):
+        # Act
+        result = telegram_msgr.send_messages()
+
+        # Assert
+        assert result.success
+        assert not result.sent
+
+    def test__some_users_failed_is_success(
+        self, telegram_msgr: TelegramMessenger, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        original_send_to_user = telegram_msgr.send_to_user
+
+        def fail_for_user_102(user, **kwargs):
+            if user == 102:
+                raise RuntimeError("bot was blocked by the user")
+            return original_send_to_user(user, **kwargs)
+
+        monkeypatch.setattr(telegram_msgr, "send_to_user", fail_for_user_102)
+
+        # Act
+        with pytest.warns(UserWarning):
+            result = telegram_msgr.send_messages(texts="a message")
+
+        # Assert
+        assert result.success  # Users 101 and 901 got it: don't resend.
+        assert result.sent
+        assert "for user 102 (user2)" in result.detail
+
+    def test__all_users_failed(
+        self, telegram_msgr: TelegramMessenger, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def always_fail(user, **kwargs):
+            raise RuntimeError("network down")
+
+        monkeypatch.setattr(telegram_msgr, "send_to_user", always_fail)
+
+        # Act
+        with pytest.warns(UserWarning):
+            result = telegram_msgr.send_messages(texts="a message")
+
+        # Assert
+        assert not result.success
+        assert not result.sent
+        assert "network down" in result.detail
+
+    def test__missing_image_still_success(
+        self, telegram_msgr: TelegramMessenger, tmp_path: Path
+    ):
+        # Act
+        result = telegram_msgr.send_messages(
+            texts="text", img_paths=tmp_path / "missing.png"
+        )
+
+        # Assert
+        assert result.success  # Texts went out: don't resend them.
+        assert "missing.png" in result.detail
+
+
+class Test__SendAdminMessages:
+    def test__admins_only(
+        self, telegram_msgr: TelegramMessenger, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        recipients = []
+        original_send_to_user = telegram_msgr.send_to_user
+
+        def record_send_to_user(user, **kwargs):
+            recipients.append(user)
+            return original_send_to_user(user, **kwargs)
+
+        monkeypatch.setattr(telegram_msgr, "send_to_user", record_send_to_user)
+
+        # Act
+        result = telegram_msgr.send_admin_messages(texts="crash")
+
+        # Assert
+        assert result.success
+        assert result.sent
+        assert recipients == [901]
+
+    def test__no_admins(self, telegram_config: dict):
+        # Arrange
+        telegram_config["admins"] = {}
+        msgr = TelegramMessenger(telegram_config)
+
+        # Act
+        result = msgr.send_admin_messages(texts="crash")
+
+        # Assert
+        assert result.success
+        assert not result.sent

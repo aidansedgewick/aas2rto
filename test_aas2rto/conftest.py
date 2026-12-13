@@ -700,7 +700,7 @@ def msg_mgr(
 ):
     mgr = MessagingManager({}, tlookup, path_mgr)
     mgr.messengers["slack"] = slack_msgr
-    mgr.telegram_messenger = telegram_msgr
+    mgr.messengers["telegram"] = telegram_msgr
     return mgr
 
 
