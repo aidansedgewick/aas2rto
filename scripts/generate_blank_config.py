@@ -5,7 +5,8 @@ The output is built from the classes themselves, so it cannot drift from the cod
 
     selector                            <- TargetSelector.default_selector_config
     query_managers.<name>               <- qm_registry: if named in --qms
-    messaging.<name>                    <- EXPECTED_MESSENGERS: if named in --messengers
+    messaging.<name>                    <- messenger_registry (and Telegram, Slack):
+                                           if named in --messengers
     web.static_pages                    <- StaticPagesManager.default_config
     web.static_pages.publishers.<name>  <- publisher_registry: if named in --publishers
 
@@ -42,6 +43,7 @@ from typing import Any, Iterable
 
 import yaml
 
+from aas2rto.messaging import messenger_registry
 from aas2rto.messaging.messaging_manager import EXPECTED_MESSENGERS
 from aas2rto.query_managers import qm_registry
 from aas2rto.target_selector import TargetSelector
@@ -65,6 +67,12 @@ HEADER_LINES = (
     "Only those named with --qms, --messengers or --publishers are written here,",
     "and they are already uncommented.",
 )
+
+
+def get_all_messenger_classes() -> dict[str, type]:
+    """Transitional: Telegram and Slack stay in EXPECTED_MESSENGERS until they are
+    ported to BaseMessenger. Other messengers (eg. ntfy) are in messenger_registry."""
+    return {**EXPECTED_MESSENGERS, **messenger_registry.all()}
 
 
 @dataclass(frozen=True)
@@ -143,7 +151,8 @@ def collect_sections(
             )
         )
 
-    for messenger_name, messenger_class in sorted(EXPECTED_MESSENGERS.items()):
+    all_messenger_classes = get_all_messenger_classes()
+    for messenger_name, messenger_class in sorted(all_messenger_classes.items()):
         if messenger_name not in enabled_messengers:
             continue
         sections.append(
@@ -369,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
         metavar="NAME",
         help=(
             "messengers to include, switched on (use: true): "
-            f"{', '.join(sorted(EXPECTED_MESSENGERS))}, or '{ALL_NAMES_KEYWORD}'"
+            f"{', '.join(sorted(get_all_messenger_classes()))}, "
+            f"or '{ALL_NAMES_KEYWORD}'"
         ),
     )
     parser.add_argument(
@@ -387,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         parser, "--qms", args.qms, qm_registry.all()
     )
     enabled_messengers = resolve_names(
-        parser, "--messengers", args.messengers, EXPECTED_MESSENGERS
+        parser, "--messengers", args.messengers, get_all_messenger_classes()
     )
     enabled_publishers = resolve_names(
         parser, "--publishers", args.publishers, publisher_registry.all()

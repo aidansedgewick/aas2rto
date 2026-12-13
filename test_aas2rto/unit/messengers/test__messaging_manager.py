@@ -1,10 +1,17 @@
+from __future__ import annotations
+
+from pathlib import Path
+
 import pytest
 
 import numpy as np
 
 from astropy.time import Time
 
+from aas2rto.messaging.base import BaseMessenger
 from aas2rto.messaging.messaging_manager import MessagingManager, DefaultMessageFilter
+from aas2rto.messaging.ntfy_messenger import NtfyMessenger
+from aas2rto.messaging.result import MessengerResult
 from aas2rto.messaging.telegram_messenger import TelegramMessenger
 from aas2rto.messaging.slack_messenger import SlackMessenger
 from aas2rto.path_manager import PathManager
@@ -12,9 +19,51 @@ from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 
 
+class RecordingMessenger(BaseMessenger):
+    """A BaseMessenger that records what it is asked to send."""
+
+    name = "recording"
+
+    def __init__(self, success: bool = True, exception_to_raise: Exception = None):
+        self.success = success
+        self.exception_to_raise = exception_to_raise
+        self.sent_messages: list[dict] = []
+        self.sent_admin_messages: list = []
+
+    def format_link(self, link: str, text: str = "", prefix: str = "https://") -> str:
+        return f"<recording-link {prefix}{link}>"
+
+    def send_messages(
+        self, texts: str | list[str] = None, img_paths: Path | list[Path] = None
+    ) -> MessengerResult:
+        if self.exception_to_raise is not None:
+            raise self.exception_to_raise
+        self.sent_messages.append(dict(texts=texts, img_paths=img_paths))
+        return MessengerResult(name=self.name, success=self.success, sent=self.success)
+
+    def send_admin_messages(self, texts: str | list[str] = None) -> MessengerResult:
+        if self.exception_to_raise is not None:
+            raise self.exception_to_raise
+        self.sent_admin_messages.append(texts)
+        return MessengerResult(name=self.name, success=True, sent=True)
+
+
 @pytest.fixture
 def msg_filter():
     return DefaultMessageFilter()
+
+
+@pytest.fixture
+def recording_messenger() -> RecordingMessenger:
+    return RecordingMessenger()
+
+
+def set_up_messageable_target(msg_mgr: MessagingManager, t_fixed: Time) -> Target:
+    T00 = msg_mgr.target_lookup["T00"]
+    T00.update_science_score_history(1.0, t_fixed)
+    T00.updated = True
+    T00.info_messages.append("here's a message!")
+    return T00
 
 
 class Test__DefaultMessageFilter:
@@ -130,6 +179,19 @@ class Test__MsgMgrInit:
         with pytest.raises(NotImplementedError):
             mgr = MessagingManager(msg_mgr_config, tlookup, path_mgr)
 
+    def test__registered_messenger_init(
+        self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
+    ):
+        # Arrange
+        msg_mgr_config["ntfy"] = {"topic": "aas2rto_test"}
+
+        # Act
+        mgr = MessagingManager(msg_mgr_config, tlookup, path_mgr)
+
+        # Assert
+        assert isinstance(mgr.messengers["ntfy"], NtfyMessenger)
+        assert set(mgr.get_base_messengers().keys()) == set(["ntfy"])
+
 
 class Test__AdminMessages:
     def test__message_admins(self, msg_mgr: MessagingManager):
@@ -150,6 +212,99 @@ class Test__AdminMessages:
         # Assert
         assert len(sent) == 0
         assert len(exc) == 0
+
+
+class Test__BaseMessengerAdminMessages:
+    def test__admin_messages_sent(
+        self, msg_mgr: MessagingManager, recording_messenger: RecordingMessenger
+    ):
+        # Arrange
+        msg_mgr.messengers["recording"] = recording_messenger
+
+        # Act
+        msg_mgr.send_admin_messages(texts="some message")
+
+        # Assert
+        assert recording_messenger.sent_admin_messages == ["some message"]
+
+    def test__admin_messages_raising_messenger(self, msg_mgr: MessagingManager):
+        # Arrange
+        msg_mgr.messengers["recording"] = RecordingMessenger(
+            exception_to_raise=ValueError("broken")
+        )
+
+        # Act
+        results = msg_mgr.send_admin_messages_via_base_messengers(texts="blah")
+
+        # Assert
+        assert len(results) == 1
+        assert not results[0].success
+        assert isinstance(results[0].exc, ValueError)
+
+    def test__crash_reports_joined(
+        self, msg_mgr: MessagingManager, recording_messenger: RecordingMessenger
+    ):
+        # Arrange
+        msg_mgr.messengers["recording"] = recording_messenger
+
+        # Act
+        msg_mgr.send_crash_reports(text="report: crash in program...")
+
+        # Assert
+        assert len(recording_messenger.sent_admin_messages) == 1
+        sent_text = recording_messenger.sent_admin_messages[0]
+        assert isinstance(sent_text, str)
+        assert sent_text.startswith("report: crash in program...")
+
+
+class Test__BaseMessengerTasks:
+    def test__messages_sent(
+        self,
+        msg_mgr: MessagingManager,
+        recording_messenger: RecordingMessenger,
+        t_fixed: Time,
+    ):
+        # Arrange
+        msg_mgr.messengers["recording"] = recording_messenger
+        T00 = set_up_messageable_target(msg_mgr, t_fixed)
+        T00.alt_ids["tns"] = "2026abc"
+
+        # Act
+        results, reasons = msg_mgr.perform_messaging_tasks(t_ref=t_fixed)
+
+        # Assert
+        assert len(recording_messenger.sent_messages) == 1
+        sent_texts = recording_messenger.sent_messages[0]["texts"]
+        assert "here's a message!" in sent_texts
+        assert "<recording-link" in sent_texts  # used messenger.format_link
+        assert isinstance(T00.last_message_time, Time)
+
+    def test__failed_result(self, msg_mgr: MessagingManager, t_fixed: Time):
+        # Arrange
+        msg_mgr.messengers["recording"] = RecordingMessenger(success=False)
+        T00 = set_up_messageable_target(msg_mgr, t_fixed)
+
+        # Act
+        results, reasons = msg_mgr.perform_messaging_tasks(t_ref=t_fixed)
+
+        # Assert
+        assert T00.last_message_time is None
+        assert "T00" in results["error"]
+        assert "T00" in reasons["recording_failed"]
+
+    def test__raising_messenger(self, msg_mgr: MessagingManager, t_fixed: Time):
+        # Arrange
+        msg_mgr.messengers["recording"] = RecordingMessenger(
+            exception_to_raise=ValueError("broken")
+        )
+        T00 = set_up_messageable_target(msg_mgr, t_fixed)
+
+        # Act
+        results, reasons = msg_mgr.perform_messaging_tasks(t_ref=t_fixed)
+
+        # Assert
+        assert T00.last_message_time is None
+        assert "T00" in reasons["recording_failed"]
 
 
 class Test__MessagingTasks:
