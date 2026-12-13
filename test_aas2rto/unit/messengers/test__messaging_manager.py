@@ -152,8 +152,8 @@ class Test__MsgMgrInit:
         mgr = MessagingManager(msg_mgr_config, tlookup, path_mgr)
 
         # Assert
-        assert isinstance(mgr.telegram_messenger, TelegramMessenger)
-        assert isinstance(mgr.slack_messenger, SlackMessenger)
+        assert isinstance(mgr.messengers["telegram"], TelegramMessenger)
+        assert isinstance(mgr.messengers["slack"], SlackMessenger)
 
     def test__no_use_respected(
         self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
@@ -166,8 +166,8 @@ class Test__MsgMgrInit:
         mgr = MessagingManager(msg_mgr_config, tlookup, path_mgr)
 
         # Assert
-        assert mgr.telegram_messenger is None
-        assert mgr.slack_messenger is None
+        assert "telegram" not in mgr.messengers
+        assert "slack" not in mgr.messengers
 
     def test__unknown_mgr_raises(
         self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
@@ -190,28 +190,31 @@ class Test__MsgMgrInit:
 
         # Assert
         assert isinstance(mgr.messengers["ntfy"], NtfyMessenger)
-        assert set(mgr.get_base_messengers().keys()) == set(["ntfy"])
+        assert set(mgr.messengers.keys()) == set(["ntfy", "slack", "telegram"])
 
 
 class Test__AdminMessages:
     def test__message_admins(self, msg_mgr: MessagingManager):
         # Act
-        sent, exc = msg_mgr.send_admin_messages(texts="some message")
+        results = msg_mgr.send_admin_messages(texts="some message")
 
         # Assert
-        assert len(sent) == 1
-        assert sent[0]["user"] == 901
+        results_by_name = {result.name: result for result in results}
+        assert set(results_by_name.keys()) == set(["slack", "telegram"])
+        assert results_by_name["telegram"].success
+        assert results_by_name["telegram"].sent
+        assert not results_by_name["slack"].sent  # no admin channel
 
     def test__no_tele_msgr(self, msg_mgr: MessagingManager):
         # Arrange
-        msg_mgr.telegram_messenger = None
+        msg_mgr.messengers.pop("telegram")
 
         # Act
-        sent, exc = msg_mgr.send_admin_messages(texts="blah")
+        results = msg_mgr.send_admin_messages(texts="blah")
 
         # Assert
-        assert len(sent) == 0
-        assert len(exc) == 0
+        assert [result.name for result in results] == ["slack"]
+        assert not results[0].sent
 
 
 class Test__BaseMessengerAdminMessages:
@@ -234,12 +237,13 @@ class Test__BaseMessengerAdminMessages:
         )
 
         # Act
-        results = msg_mgr.send_admin_messages_via_base_messengers(texts="blah")
+        results = msg_mgr.send_admin_messages(texts="blah")
 
         # Assert
-        assert len(results) == 1
-        assert not results[0].success
-        assert isinstance(results[0].exc, ValueError)
+        recording_results = [r for r in results if r.name == "recording"]
+        assert len(recording_results) == 1
+        assert not recording_results[0].success
+        assert isinstance(recording_results[0].exc, ValueError)
 
     def test__crash_reports_joined(
         self, msg_mgr: MessagingManager, recording_messenger: RecordingMessenger
@@ -380,19 +384,19 @@ class Test__MessagingTasks:
 class Test__CrashReports:
     def test__crash_reports(self, msg_mgr: MessagingManager, t_fixed: Time):
         # Act
-        sent, exc = msg_mgr.send_crash_reports(text="report: crash in program...")
+        results = msg_mgr.send_crash_reports(text="report: crash in program...")
 
         # Assert
-        assert len(sent) == 2
-        assert sent[0]["msg_type"] == "text"
+        results_by_name = {result.name: result for result in results}
+        assert results_by_name["telegram"].success
+        assert results_by_name["telegram"].sent
 
     def test__no_msgr(self, msg_mgr: MessagingManager, t_fixed: Time):
         # Arrange
-        msg_mgr.telegram_messenger = None
+        msg_mgr.messengers = {}
 
         # Act
-        sent, exc = msg_mgr.send_crash_reports(text="some unsent report...")
+        results = msg_mgr.send_crash_reports(text="some unsent report...")
 
         # Assert
-        assert len(sent) == 0
-        assert len(exc) == 0
+        assert results == []

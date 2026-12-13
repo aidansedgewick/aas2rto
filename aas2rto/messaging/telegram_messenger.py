@@ -14,7 +14,10 @@ from pathlib import Path
 from astropy.time import Time
 
 from aas2rto.exc import MissingKeysError, MissingMediaWarning
-from aas2rto.utils.common import chunk_list
+from aas2rto.messaging.base import BaseMessenger
+from aas2rto.messaging.registry import messenger_registry
+from aas2rto.messaging.result import MessengerResult
+from aas2rto.utils.common import chunk_list, format_link_as_html
 from aas2rto.utils.config import (
     check_unexpected_config_keys,
     replace_deprecated_config_keys,
@@ -28,7 +31,10 @@ except ModuleNotFoundError as e:
 logger = getLogger(__name__.split(".")[-1])
 
 
-class TelegramMessenger:
+@messenger_registry.register()
+class TelegramMessenger(BaseMessenger):
+    name = "telegram"
+
     TEXT_CHUNK_MAX = 4000  # Telegram send fails if text has more than 4096 chars.
     MIN_MEDIA_GROUP_SIZE = 2  # see comment in send_to_user() function...
     MAX_MEDIA_GROUP_SIZE = 10  # ""       ""
@@ -130,6 +136,40 @@ class TelegramMessenger:
             warnings.warn(UserWarning(msg))
             logger.error(msg)
         return
+
+    def format_link(self, link: str, text: str = "", prefix: str = "https://") -> str:
+        return format_link_as_html(link, text=text, prefix=prefix)
+
+    def send_messages(
+        self,
+        texts: str | list[str] = None,
+        img_paths: Path | list[Path] = None,
+    ) -> MessengerResult:
+        sent_messages, exceptions = self.message_users(texts=texts, img_paths=img_paths)
+        return self.build_messenger_result(sent_messages, exceptions)
+
+    def send_admin_messages(self, texts: str | list[str] = None) -> MessengerResult:
+        sent_messages, exceptions = self.message_users(users="admins", texts=texts)
+        return self.build_messenger_result(sent_messages, exceptions)
+
+    def build_messenger_result(
+        self, sent_messages: list, exceptions: list[str]
+    ) -> MessengerResult:
+        """
+        A success if at least one user received something (or there were no errors).
+        One user who has blocked the bot shouldn't make every target be re-sent
+        to everyone. Failures are listed in `detail`, and message_users() has
+        already reported them to the admins.
+        """
+        detail = None
+        if exceptions:
+            detail = "\n    and\n".join(str(exception) for exception in exceptions)
+        return MessengerResult(
+            name=self.name,
+            success=len(sent_messages) > 0 or len(exceptions) == 0,
+            sent=len(sent_messages) > 0,
+            detail=detail,
+        )
 
     def get_bot(self):
         return telegram.Bot(token=self.token)
