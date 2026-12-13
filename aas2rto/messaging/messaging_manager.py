@@ -11,20 +11,18 @@ from astropy.time import Time
 from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
-from aas2rto.utils.common import format_link_as_html, format_link_as_markdown
+from aas2rto.utils.common import format_link_as_html
 
 from aas2rto.messaging.base import BaseMessenger
 from aas2rto.messaging.registry import messenger_registry
 from aas2rto.messaging.result import MessengerResult
 from aas2rto.messaging.telegram_messenger import TelegramMessenger
-from aas2rto.messaging.slack_messenger import SlackMessenger
 
 # from aas2rto.messaging.html_webpage_manager import HtmlWebpageManager
 
 logger = getLogger(__name__.split(".")[-1])
 
 EXPECTED_MESSENGERS = {
-    "slack": SlackMessenger,
     "telegram": TelegramMessenger,
 }
 
@@ -92,7 +90,6 @@ class MessagingManager:
     def initialize_messengers(self):
         self.messengers = {}
         self.telegram_messenger = None
-        self.slack_messenger = None
 
         for msgr_name, msgr_config in self.messengers_config.items():
 
@@ -103,9 +100,6 @@ class MessagingManager:
             if msgr_name == "telegram":
                 msgr = TelegramMessenger(msgr_config)
                 self.telegram_messenger = msgr
-            elif msgr_name == "slack":
-                msgr = SlackMessenger(msgr_config)
-                self.slack_messenger = msgr
             elif msgr_name in messenger_registry:
                 messenger_class = messenger_registry.get(msgr_name)
                 msgr = messenger_class(msgr_config)
@@ -115,7 +109,7 @@ class MessagingManager:
 
     def get_base_messengers(self) -> dict[str, BaseMessenger]:
         """Messengers that implement BaseMessenger.
-        Transitional: Telegram and Slack are handled separately until they are ported.
+        Transitional: Telegram is handled separately until it is ported.
         """
         return {
             messenger_name: messenger
@@ -211,20 +205,6 @@ class MessagingManager:
                     logger.error(f"error in telegram messaging {e}")
                     sending_failed = True
 
-            if self.slack_messenger is not None:
-                messages = target.get_info_lines(link_formatter=format_link_as_markdown)
-                messages.extend(target.info_messages)
-                message_text = "\n".join(msg for msg in messages)
-                try:
-                    self.slack_messenger.send_messages(
-                        texts=message_text, img_paths=lc_fig_path
-                    )
-                except Exception as e:
-                    result["error"].append(target.target_id)
-                    result_reasons["telegram_failed"].append(target.target_id)
-                    logger.error(f"error in slack messaging, {e}")
-                    sending_failed = True
-
             for messenger_name, messenger in self.get_base_messengers().items():
                 messages = target.get_info_lines(link_formatter=messenger.format_link)
                 messages.extend(target.info_messages)
@@ -234,7 +214,7 @@ class MessagingManager:
                         texts=message_text, img_paths=lc_fig_path
                     )
                 except Exception as e:
-                    # As for Telegram and Slack above: one broken messenger
+                    # As for Telegram above: one broken messenger
                     # shouldn't stop the others, or the rest of the targets.
                     tr = traceback.format_exc()
                     logger.error(f"error in {messenger_name} messaging: {e}\n{tr}")

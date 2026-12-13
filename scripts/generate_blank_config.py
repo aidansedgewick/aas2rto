@@ -5,7 +5,7 @@ The output is built from the classes themselves, so it cannot drift from the cod
 
     selector                            <- TargetSelector.default_selector_config
     query_managers.<name>               <- qm_registry: if named in --qms
-    messaging.<name>                    <- messenger_registry (and Telegram, Slack):
+    messaging.<name>                    <- messenger_registry (and Telegram):
                                            if named in --messengers
     web.static_pages                    <- StaticPagesManager.default_config
     web.static_pages.publishers.<name>  <- publisher_registry: if named in --publishers
@@ -70,8 +70,8 @@ HEADER_LINES = (
 
 
 def get_all_messenger_classes() -> dict[str, type]:
-    """Transitional: Telegram and Slack stay in EXPECTED_MESSENGERS until they are
-    ported to BaseMessenger. Other messengers (eg. ntfy) are in messenger_registry."""
+    """Transitional: Telegram stays in EXPECTED_MESSENGERS until it is ported to
+    BaseMessenger. Other messengers (eg. ntfy, slack) are in messenger_registry."""
     return {**EXPECTED_MESSENGERS, **messenger_registry.all()}
 
 

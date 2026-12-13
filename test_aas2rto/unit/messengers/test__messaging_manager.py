@@ -153,7 +153,7 @@ class Test__MsgMgrInit:
 
         # Assert
         assert isinstance(mgr.telegram_messenger, TelegramMessenger)
-        assert isinstance(mgr.slack_messenger, SlackMessenger)
+        assert isinstance(mgr.messengers["slack"], SlackMessenger)
 
     def test__no_use_respected(
         self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
@@ -167,7 +167,7 @@ class Test__MsgMgrInit:
 
         # Assert
         assert mgr.telegram_messenger is None
-        assert mgr.slack_messenger is None
+        assert "slack" not in mgr.messengers
 
     def test__unknown_mgr_raises(
         self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
@@ -190,7 +190,7 @@ class Test__MsgMgrInit:
 
         # Assert
         assert isinstance(mgr.messengers["ntfy"], NtfyMessenger)
-        assert set(mgr.get_base_messengers().keys()) == set(["ntfy"])
+        assert set(mgr.get_base_messengers().keys()) == set(["ntfy", "slack"])
 
 
 class Test__AdminMessages:
@@ -237,9 +237,10 @@ class Test__BaseMessengerAdminMessages:
         results = msg_mgr.send_admin_messages_via_base_messengers(texts="blah")
 
         # Assert
-        assert len(results) == 1
-        assert not results[0].success
-        assert isinstance(results[0].exc, ValueError)
+        recording_results = [r for r in results if r.name == "recording"]
+        assert len(recording_results) == 1
+        assert not recording_results[0].success
+        assert isinstance(recording_results[0].exc, ValueError)
 
     def test__crash_reports_joined(
         self, msg_mgr: MessagingManager, recording_messenger: RecordingMessenger
