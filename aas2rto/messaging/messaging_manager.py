@@ -15,15 +15,10 @@ from aas2rto.target_lookup import TargetLookup
 from aas2rto.messaging.base import BaseMessenger
 from aas2rto.messaging.registry import messenger_registry
 from aas2rto.messaging.result import MessengerResult
-from aas2rto.messaging.telegram_messenger import TelegramMessenger
 
 # from aas2rto.messaging.html_webpage_manager import HtmlWebpageManager
 
 logger = getLogger(__name__.split(".")[-1])
-
-EXPECTED_MESSENGERS = {
-    "telegram": TelegramMessenger,
-}
 
 
 class DefaultMessageFilter:
@@ -87,7 +82,7 @@ class MessagingManager:
         self.initialize_messengers()
 
     def initialize_messengers(self):
-        self.messengers = {}
+        self.messengers: dict[str, BaseMessenger] = {}
 
         for msgr_name, msgr_config in self.messengers_config.items():
 
@@ -99,26 +94,16 @@ class MessagingManager:
                 messenger_class = messenger_registry.get(msgr_name)
                 msgr = messenger_class(msgr_config)
             else:
-                raise NotImplementedError(f"No messenger {msgr_name}")
+                known_names = ", ".join(sorted(messenger_registry.all()))
+                msg = f"No messenger '{msgr_name}'. Known messengers: {known_names}"
+                raise NotImplementedError(msg)
             self.messengers[msgr_name] = msgr
 
-    def get_base_messengers(self) -> dict[str, BaseMessenger]:
-        """Messengers that implement BaseMessenger.
-        Transitional: all messengers are now BaseMessengers.
-        """
-        return {
-            messenger_name: messenger
-            for messenger_name, messenger in self.messengers.items()
-            if isinstance(messenger, BaseMessenger)
-        }
-
-    def send_admin_messages_via_base_messengers(
-        self, texts: str | list[str]
-    ) -> list[MessengerResult]:
-        """Send texts to the admin channel of each BaseMessenger.
+    def send_admin_messages(self, texts: str | list[str]) -> list[MessengerResult]:
+        """Send texts to the admin channel of each messenger.
         Never raises: this is also used for crash reports, from inside `except`."""
         results = []
-        for messenger_name, messenger in self.get_base_messengers().items():
+        for messenger_name, messenger in self.messengers.items():
             try:
                 messenger_result = messenger.send_admin_messages(texts=texts)
             except Exception as e:
@@ -134,9 +119,6 @@ class MessagingManager:
                 )
             results.append(messenger_result)
         return results
-
-    def send_admin_messages(self, texts) -> list[MessengerResult]:
-        return self.send_admin_messages_via_base_messengers(texts=texts)
 
     def perform_messaging_tasks(
         self, message_filter: Callable = None, t_ref: Time = None
@@ -177,7 +159,7 @@ class MessagingManager:
             #     vis_fig_paths.append(vis_fig_path)
 
             sending_failed = False
-            for messenger_name, messenger in self.get_base_messengers().items():
+            for messenger_name, messenger in self.messengers.items():
                 messages = target.get_info_lines(link_formatter=messenger.format_link)
                 messages.extend(target.info_messages)
                 message_text = "\n".join(messages)
@@ -228,4 +210,4 @@ class MessagingManager:
             text = [text]
         tr = text + [traceback.format_exc()]
         logger.error("\n" + "\n".join(tr))
-        return self.send_admin_messages_via_base_messengers(texts="\n".join(tr))
+        return self.send_admin_messages(texts="\n".join(tr))

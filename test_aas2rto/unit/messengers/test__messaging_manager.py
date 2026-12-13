@@ -190,9 +190,7 @@ class Test__MsgMgrInit:
 
         # Assert
         assert isinstance(mgr.messengers["ntfy"], NtfyMessenger)
-        assert set(mgr.get_base_messengers().keys()) == set(
-            ["ntfy", "slack", "telegram"]
-        )
+        assert set(mgr.messengers.keys()) == set(["ntfy", "slack", "telegram"])
 
 
 class Test__AdminMessages:
@@ -239,7 +237,7 @@ class Test__BaseMessengerAdminMessages:
         )
 
         # Act
-        results = msg_mgr.send_admin_messages_via_base_messengers(texts="blah")
+        results = msg_mgr.send_admin_messages(texts="blah")
 
         # Assert
         recording_results = [r for r in results if r.name == "recording"]
