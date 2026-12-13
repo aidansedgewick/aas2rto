@@ -23,7 +23,7 @@ from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.exc import UnexpectedKeysError, UnknownPublisherError
 from aas2rto.web.publishers import BasePublisher, PublisherResult, publisher_registry
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import check_unexpected_config_keys, merge_config
 from aas2rto.utils.common import format_link_as_html
 from aas2rto.utils.files import calc_file_age
 
@@ -51,11 +51,9 @@ class StaticPagesManager:
     def __init__(
         self, config: dict, outputs_manager: OutputsManager, path_manager: PathManager
     ):
-        self.config = self.default_config.copy()
-        self.config.update(config)
-        self.check_for_misplaced_publisher_configs()  # Before generic check: clearer.
-        check_unexpected_config_keys(
-            self.config, self.default_config, name="web.static_pages", raise_exc=True
+        self.check_for_misplaced_publisher_configs(config)  # Before merge: clearer.
+        self.config = merge_config(
+            self.default_config, config, name="web.static_pages", raise_exc=True
         )
 
         self.outputs_manager = outputs_manager
@@ -90,11 +88,11 @@ class StaticPagesManager:
         self.web_target_path = self.web_base_path / "target"
         self.web_target_path.mkdir(exist_ok=True, parents=True)
 
-    def check_for_misplaced_publisher_configs(self):
+    def check_for_misplaced_publisher_configs(self, config: dict | None):
         # Publisher configs used to live directly in web.static_pages
         misplaced = [
             key
-            for key in self.config
+            for key in (config or {})
             if key in publisher_registry and key not in self.default_config
         ]
         if misplaced:

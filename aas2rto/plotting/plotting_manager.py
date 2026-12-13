@@ -17,7 +17,7 @@ from aas2rto.plotting.visibility_plotter import plot_visibility
 from aas2rto.target_lookup import TargetLookup
 
 from aas2rto.utils.files import calc_file_age
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 from aas2rto.utils.common import get_observatory_name
 
 logger = getLogger(__name__.split(".")[-1])
@@ -40,12 +40,8 @@ class PlottingManager:
         path_manager: PathManager,
         observatory_manager: ObservatoryManager,
     ):
-        self.config = self.default_config.copy()
-        self.config.update(plotting_config)
-        check_unexpected_config_keys(
-            self.config,
-            expected=self.default_config.keys(),
-            name="plotting_manager",
+        self.config = merge_config(
+            self.default_config, plotting_config, name="plotting_manager"
         )
 
         self.target_lookup = target_lookup

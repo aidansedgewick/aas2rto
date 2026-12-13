@@ -19,7 +19,7 @@ from aas2rto.plotting.visibility_plotter import plot_visibility
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.common import get_observatory_name
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 
 import matplotlib.pyplot as plt
 
@@ -84,11 +84,7 @@ class OutputsManager:
         path_manager: PathManager,
         observatory_manager: ObservatoryManager,
     ):
-        self.config = self.default_config.copy()
-        self.config.update(outputs_config)
-        check_unexpected_config_keys(
-            self.config.keys(), self.default_config, name="outputs"
-        )
+        self.config = merge_config(self.default_config, outputs_config, name="outputs")
         self._apply_units_to_config()
 
         self.target_lookup = target_lookup

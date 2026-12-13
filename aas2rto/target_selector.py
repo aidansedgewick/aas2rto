@@ -43,7 +43,7 @@ from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.web.web_manager import WebManager
 
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import check_unexpected_config_keys, merge_config
 from aas2rto.utils.logging import setup_stream_logging, setup_file_logging
 from aas2rto.utils.stdout import print_ascii_banner, print_header
 
@@ -118,7 +118,8 @@ class TargetSelector:
 
     def __init__(self, aas2rto_config: dict, create_paths: bool = True):
         # Quick hack to get logging started - do it properly later.
-        log_setup = aas2rto_config.get("selector", {}).get("use_default_loggers", True)
+        selector_config = aas2rto_config.get("selector") or {}
+        log_setup = selector_config.get("use_default_loggers", True)
         if log_setup:
             setup_stream_logging()
 
@@ -132,12 +133,9 @@ class TargetSelector:
         self.aas2rto_config = aas2rto_config
 
         # Get config for this class
-        self.selector_config = self.default_selector_config.copy()
-        selector_config = aas2rto_config.get("selector", {})
-        self.selector_config.update(selector_config)
-        check_unexpected_config_keys(
-            self.selector_config,
+        self.selector_config = merge_config(
             self.default_selector_config,
+            selector_config,
             name="selector",
             raise_exc=True,
         )
