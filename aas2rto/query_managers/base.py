@@ -17,7 +17,7 @@ from aas2rto.exc import UnknownTargetWarning
 from aas2rto.target import Target
 from aas2rto.target_data import TargetData
 from aas2rto.target_lookup import TargetLookup
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 from aas2rto.utils.files import calc_file_age, clear_stale_files
 
 from aas2rto.query_managers.result import QueryManagerResult
@@ -106,12 +106,11 @@ class BaseQueryManager(abc.ABC):
     def __init__(self, config: dict, target_lookup: TargetLookup, parent_path: Path):
         # Check the config
         if not self.default_config:
-            self.config = config
+            # No defaults to check against: keep every key, unchecked (as before).
+            self.config = merge_config({}, config, name=self.name, warn=False)
         else:
-            self.config = self.default_config.copy()
-            self.config.update(config)
-            check_unexpected_config_keys(
-                self.config, self.default_config, name=self.name, raise_exc=True
+            self.config = merge_config(
+                self.default_config, config, name=self.name, raise_exc=True
             )
 
         # Assign the target lookup
