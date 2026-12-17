@@ -181,8 +181,8 @@ class GitPublisher(BasePublisher):
                 msg = (
                     f"Can't push to {remote_url} with deploy key "
                     f"{self.config['deploy_key_path']}:\n{output}\n"
-                    f"Check the URL, the network, and that the deploy key has "
-                    f"write access."
+                    f"Check the URL, the network, and that the deploy key was added "
+                    f"to THIS repo (a key only works for one), with write access."
                 )
                 logger.error(msg)
                 raise PermissionError(msg) from e
