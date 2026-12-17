@@ -301,6 +301,38 @@ class Test__InitPublisher:
             publisher = GitPublisher(git_config, web_base_path)
 
 
+class Test__CheckRemoteAccess:
+    def test__no_write_access_raises(
+        self, git_config: dict, web_base_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        commands = []
+
+        def refuse_push(command, *args, **kwargs):
+            commands.append(command)
+            if "push" in command:
+                raise subprocess.CalledProcessError(128, command, b"read only key")
+            return "".encode()
+
+        monkeypatch.setattr(subprocess, "check_output", refuse_push)
+
+        # Act
+        with pytest.raises(PermissionError, match="read only key"):
+            GitPublisher(git_config, web_base_path)
+
+        # Assert
+        assert "--dry-run" in commands[-1]  # Stopped before clone/init
+
+    def test__not_checked_if_local(
+        self, local_git_config: dict, web_base_path: Path, captured_commands: list
+    ):
+        # Act
+        GitPublisher(local_git_config, web_base_path)
+
+        # Assert
+        assert not any("push" in command for command in captured_commands)
+
+
 class Test__Publish:
     def test__publish(self, patched_publisher: GitPublisher):
         # Act
