@@ -44,6 +44,16 @@ class BaseMessenger(abc.ABC):
         (eg. `NtfyMessenger` only writes Markdown links if `markdown: true`).
         """
 
+    def format_text(self, text: str) -> str:
+        """format_text(self, text) -> str
+
+        Escape any characters in plain text which are special for this messenger,
+        eg. '<' for Telegram (sent as HTML). NOT for text with links already in it.
+        Passed as `text_formatter` to `Target.get_info_lines()`.
+        Not abstract: the default is to leave text as it is.
+        """
+        return text
+
     @abc.abstractmethod
     def send_messages(
         self,
