@@ -252,6 +252,38 @@ class Test__InitPublisher:
         # Assert
         assert publisher.git_repo_status == "existing"
 
+    @pytest.mark.parametrize("repo_status", ["new_init", "cloned", "existing"])
+    def test__user_email_set_for_all_repos(
+        self,
+        git_config: dict,
+        web_base_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        repo_status: str,
+    ):
+        # Arrange
+        commands = []
+        if repo_status == "existing":
+            (web_base_path / ".git").mkdir()
+
+        def fake_check_output(command, *args, **kwargs):
+            commands.append(command)
+            if "clone" in command:
+                if repo_status == "new_init":
+                    raise subprocess.CalledProcessError(128, command)
+                (web_base_path / ".git").mkdir()  # As a real clone would
+            return "".encode()
+
+        monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+
+        # Act
+        publisher = GitPublisher(git_config, web_base_path)
+
+        # Assert
+        assert publisher.git_repo_status == repo_status
+        email_command = ["git", "-C", str(web_base_path)]
+        email_command += ["config", "user.email", "user@example.com"]
+        assert commands.count(email_command) == 1
+
     def test__bad_config_key_raises(self, git_config: dict, web_base_path: Path):
         # Arrange
         git_config["blah"] = 100.0
@@ -438,7 +470,8 @@ class Test__LocalOnly:
 
         # Assert
         assert publisher.git_repo_status == "existing"
-        assert captured_commands == []
+        subcommands = [command[3] for command in captured_commands]
+        assert subcommands == ["config"]  # Only sets user.email
 
     def test__publish_commits_without_push(
         self,

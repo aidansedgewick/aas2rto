@@ -113,6 +113,8 @@ class GitPublisher(BasePublisher):
             logger.info("'.git' already initialised - use existing")
             self.git_repo_status = "existing"  # 'cloned' or 'new_init' set above...
 
+        self._git_set_user_email()  # New, cloned and existing repos all need it.
+
         if not self.use_remote:
             return
 
@@ -140,19 +142,22 @@ class GitPublisher(BasePublisher):
 
     def init_new_git_repo(self):
 
-        user_email = self.config["user_email"]
         branch = self.config["branch"]
 
         git_init_cmd = f"git -C {self.web_base_path} init"
         logger.info(f"initialise git repo in {self.web_base_path}:\n    {git_init_cmd}")
         output = subprocess.check_output(shlex.split(git_init_cmd))
 
-        git_email_cmd = f"git -C {self.web_base_path} config user.email {user_email}"
-        email_output = subprocess.check_output(shlex.split(git_email_cmd))
-
         git_branch_cmd = f"git -C {self.web_base_path} branch -m '{branch}'"
         branch_output = subprocess.check_output(shlex.split(git_branch_cmd))
         self.git_repo_status = "new_init"
+
+    def _git_set_user_email(self):
+        user_email = self.config["user_email"]
+
+        git_email_cmd = f"git -C {self.web_base_path} config user.email {user_email}"
+        cmd = shlex.split(git_email_cmd)
+        return subprocess.check_output(cmd).decode("utf-8")
 
     def _git_add_remote(self):
         remote_name = self.config["remote_name"]
