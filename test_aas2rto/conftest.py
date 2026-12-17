@@ -654,7 +654,13 @@ class MockBot:
         if not isinstance(text, str):
             raise TypeError(f"text should be str, not {type(text)}")
 
-        return dict(user=chat_id, msg_type="text", length=len(text))
+        return dict(
+            user=chat_id,
+            msg_type="text",
+            length=len(text),
+            text=text,
+            parse_mode=parse_mode,
+        )
 
     async def send_media_group(
         self, chat_id: int = None, media: list = None, parse_mode: str = None

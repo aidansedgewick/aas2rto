@@ -283,6 +283,35 @@ class Test__BaseMessengerTasks:
         assert "<recording-link" in sent_texts  # used messenger.format_link
         assert isinstance(T00.last_message_time, Time)
 
+    def test__text_escaped_but_not_links(
+        self,
+        msg_mgr: MessagingManager,
+        t_fixed: Time,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Arrange
+        sent_texts = []
+        telegram_msgr = msg_mgr.messengers["telegram"]
+        original_send_messages = telegram_msgr.send_messages
+
+        def record_send_messages(texts=None, img_paths=None):
+            sent_texts.append(texts)
+            return original_send_messages(texts=texts, img_paths=img_paths)
+
+        monkeypatch.setattr(telegram_msgr, "send_messages", record_send_messages)
+        T00 = set_up_messageable_target(msg_mgr, t_fixed)
+        T00.alt_ids["tns"] = "2026abc"
+        T00.flags["peak_dt"] = "<n/a>"
+        T00.info_messages.append("mag < 18")
+
+        # Act
+        msg_mgr.perform_messaging_tasks(t_ref=t_fixed)
+
+        # Assert
+        assert "peak dt: &lt;n/a&gt;" in sent_texts[0]
+        assert "mag &lt; 18" in sent_texts[0]
+        assert "<a href='https://wis-tns.org/object/2026abc'>" in sent_texts[0]
+
     def test__failed_result(self, msg_mgr: MessagingManager, t_fixed: Time):
         # Arrange
         msg_mgr.messengers["recording"] = RecordingMessenger(success=False)

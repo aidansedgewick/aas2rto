@@ -160,8 +160,13 @@ class MessagingManager:
 
             sending_failed = False
             for messenger_name, messenger in self.messengers.items():
-                messages = target.get_info_lines(link_formatter=messenger.format_link)
-                messages.extend(target.info_messages)
+                messages = target.get_info_lines(
+                    link_formatter=messenger.format_link,
+                    text_formatter=messenger.format_text,
+                )
+                messages.extend(
+                    messenger.format_text(message) for message in target.info_messages
+                )
                 message_text = "\n".join(messages)
                 try:
                     messenger_result = messenger.send_messages(
