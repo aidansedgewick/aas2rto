@@ -819,6 +819,11 @@ def yse_config(yse_credentials: dict, yse_explorer_queries: dict):
 
 
 @pytest.fixture
+def asassn_config():
+    return {"credentials": {"forced_key": "forced_key_1234"}}
+
+
+@pytest.fixture
 def global_qm_config(
     fink_config: dict,
     lasair_ztf_config: dict,
@@ -826,6 +831,7 @@ def global_qm_config(
     atlas_config: dict,
     yse_config: dict,
     tns_config: dict,
+    asassn_config: dict,
 ):
     # Deepcopy, else sub-dicts not modified correctly for tests of config-checkers.
     return {
@@ -834,6 +840,7 @@ def global_qm_config(
         # "lasair_ztf": copy.deepcopy(lasair_ztf_config),
         # "lasair_lsst": copy.deepcopy(lasair_lsst_config),
         "atlas": copy.deepcopy(atlas_config),
+        "asassn": copy.deepcopy(asassn_config),
         "yse": copy.deepcopy(yse_config),
         "tns": copy.deepcopy(tns_config),
     }

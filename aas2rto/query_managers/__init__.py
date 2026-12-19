@@ -11,6 +11,7 @@ from aas2rto.query_managers.primary import PrimaryQueryManager
 
 # from aas2rto.query_managers.alerce import AlerceQueryManager
 from aas2rto.query_managers.atlas import AtlasQueryManager
+from aas2rto.query_managers.asassn import AsasSnQueryManager
 from aas2rto.query_managers.fink import FinkLSSTQueryManager, FinkZTFQueryManager
 
 # from aas2rto.query_managers.lasair import LasairLSSTQueryManager, LasairZTFQueryManager
