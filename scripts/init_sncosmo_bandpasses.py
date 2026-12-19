@@ -18,6 +18,7 @@ def init_sncosmo_bandpasses():
 
     for b in "g r i".split():
         sncosmo.bandpasses.get_bandpass(f"ztf::{b}")
+    sncosmo.bandpasses.get_bandpass("sdssg")  # for 'asassng' (ASAS-SN)
     for b in "u g r i z y".split():
         sncosmo.bandpasses.get_bandpass(f"lsst{b}")
     for b in "g r i z y w".split():
