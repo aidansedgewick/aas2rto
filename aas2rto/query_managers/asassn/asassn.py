@@ -1,3 +1,5 @@
+from __future__ import annotations  # Must be first import
+
 import json
 import os
 import re
@@ -338,7 +340,9 @@ class AsasSnQueryManager(LightcurveQueryManager):
             compiled_lightcurve = target.compiled_lightcurve
             if compiled_lightcurve is None:
                 continue
-            valid_lightcurve = compiled_lightcurve[compiled_lightcurve["tag"] == "valid"]
+            valid_lightcurve = compiled_lightcurve[
+                compiled_lightcurve["tag"] == "valid"
+            ]
             if len(valid_lightcurve) == 0:
                 continue
             if valid_lightcurve["mag"].min() > faint_limit:
