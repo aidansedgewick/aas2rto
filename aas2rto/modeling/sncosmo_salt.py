@@ -37,10 +37,13 @@ from dustmaps import sfd
 from dust_extinction.parameter_averages import F99
 
 from aas2rto import paths
+from aas2rto.modeling.sncosmo_bandpasses import register_bandpass_aliases
 from aas2rto.target import Target
 
 
 logger = getLogger(__name__.split(".")[-1])
+
+register_bandpass_aliases()  # eg. 'asassng'
 
 try:
     sfdq = sfd.SFDQuery()

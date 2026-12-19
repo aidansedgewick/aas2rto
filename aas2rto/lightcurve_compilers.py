@@ -222,6 +222,93 @@ def prepare_atlas_data(
     return atlas_lc[use_cols]
 
 
+ASASSN_FLUX_ZEROPOINT = 16.4  # AB mag of 1 mJy: mag = 16.4 - 2.5 log10(flux/mJy)
+ASASSN_DETECTION_SNR = 5.0  # ASAS-SN's 'Limit' column is the 5-sigma limit.
+# Bits from https://asassn-v3.ifa.hawaii.edu/docs/flags.html: BAD_PIXEL_APERTURE,
+# SATURATED_APERTURE, IMAGE_NOT_GOOD, SUBTRACTION_FAILED, POOR_WCS, POOR_ZP_FIT.
+# The stellar default (0x617) without NEGATIVE_PIXEL, which is normal in a
+# difference image, and with SUBTRACTION_FAILED, as we use difference flux.
+ASASSN_DEFAULT_BADQUAL_MASK = 0x60F
+
+
+def prepare_asassn_data(
+    asassn_data: TargetData,
+    average_epochs: bool = True,
+    rolling_window: float = 0.5,
+    badqual_mask: int = ASASSN_DEFAULT_BADQUAL_MASK,
+    valid_tag: str = DEFAULT_VALID_TAG,
+    badqual_tag: str = DEFAULT_BADQUAL_TAG,
+    ulimit_tag: str = DEFAULT_ULIMIT_TAG,
+):
+    """ASAS-SN forced photometry ('subtraction': difference flux).
+
+    With average_epochs, images closer than rolling_window [days] are combined
+    as an inverse-variance weighted mean flux (one point per night with the
+    default 0.5d), as on the ASAS-SN website. Images flagged by badqual_mask
+    are left out of a night's mean, unless every image that night is flagged:
+    then all are used and the point is tagged badqual. Points below 5 sigma
+    are upper limits, at the 5-sigma limit of the (combined) flux error.
+
+    Every point is labelled band 'asassng': ASAS-SN has observed only in g
+    since 2018 (sncosmo band registered in aas2rto.modeling.sncosmo_bandpasses).
+    """
+    use_cols = "mjd mag magerr diffmaglim tag band N_exp source".split()
+    asassn_lc = asassn_data.lightcurve
+    if asassn_lc is None or len(asassn_lc) == 0:
+        return pd.DataFrame(columns=use_cols)
+
+    asassn_lc = asassn_lc.sort_values("mjd", ignore_index=True)
+    image_is_badqual = (asassn_lc["qual"].astype(int) & badqual_mask) > 0
+    image_lc = pd.DataFrame(
+        {
+            "mjd": asassn_lc["mjd"],
+            "flux": asassn_lc["flux(mJy)"],
+            "fluxerr": asassn_lc["flux_err"],
+            "is_badqual": image_is_badqual,
+        }
+    )
+
+    if average_epochs:
+        # Array trick (as for ATLAS): a new epoch starts after a gap > window.
+        epoch_index = (image_lc["mjd"].diff() > rolling_window).cumsum()
+        epoch_rows = []
+        for _, epoch_images in image_lc.groupby(epoch_index):
+            good_images = epoch_images[~epoch_images["is_badqual"]]
+            all_badqual = len(good_images) == 0
+            used_images = epoch_images if all_badqual else good_images
+            weights = 1.0 / used_images["fluxerr"] ** 2
+            epoch_rows.append(
+                {
+                    "mjd": used_images["mjd"].mean(),
+                    "flux": np.sum(weights * used_images["flux"]) / np.sum(weights),
+                    "fluxerr": 1.0 / np.sqrt(np.sum(weights)),
+                    "is_badqual": all_badqual,
+                    "N_exp": len(used_images),
+                }
+            )
+        epoch_lc = pd.DataFrame(epoch_rows)
+    else:
+        epoch_lc = image_lc.assign(N_exp=1)
+
+    snr = epoch_lc["flux"] / epoch_lc["fluxerr"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # log10 of flux <= 0
+        epoch_lc["mag"] = ASASSN_FLUX_ZEROPOINT - 2.5 * np.log10(epoch_lc["flux"])
+    epoch_lc["magerr"] = (2.5 / np.log(10.0)) / snr
+    epoch_lc["diffmaglim"] = ASASSN_FLUX_ZEROPOINT - 2.5 * np.log10(
+        ASASSN_DETECTION_SNR * epoch_lc["fluxerr"]
+    )
+
+    tag_data = np.full(len(epoch_lc), valid_tag, dtype="object")
+    tag_data[epoch_lc["is_badqual"].to_numpy(dtype=bool)] = badqual_tag
+    tag_data[(snr < ASASSN_DETECTION_SNR).to_numpy()] = ulimit_tag  # Limit wins
+    epoch_lc["tag"] = tag_data
+
+    epoch_lc["band"] = "asassng"
+    epoch_lc["source"] = "asassn"
+    return epoch_lc[use_cols]
+
+
 def prepare_yse_data(
     yse_data: TargetData,
     use_all_sources: bool = True,
@@ -298,6 +385,9 @@ class DefaultLightcurveCompiler:
         lsst_reliability_threshold: float = 0.0,
         yse_use_all_sources: bool = True,
         yse_additional_sources: tuple[str] = (),
+        asassn_average_epochs: bool = True,
+        asassn_rolling_window: float = 0.5,
+        asassn_badqual_mask: int = ASASSN_DEFAULT_BADQUAL_MASK,
     ):
         self.broker_priority = broker_priority or self.default_broker_priority
         self.atlas_average_epochs = atlas_average_epochs
@@ -305,6 +395,9 @@ class DefaultLightcurveCompiler:
         self.lsst_reliability_threshold = lsst_reliability_threshold
         self.yse_use_all_sources = yse_use_all_sources
         self.yse_additional_sources = yse_additional_sources
+        self.asassn_average_epochs = asassn_average_epochs
+        self.asassn_rolling_window = asassn_rolling_window
+        self.asassn_badqual_mask = asassn_badqual_mask
 
     def __call__(self, target: Target, t_ref: Time):
         lightcurve_dfs = []
@@ -386,6 +479,21 @@ class DefaultLightcurveCompiler:
                 )
                 if not (len(atlas_df) == 0 or atlas_df.empty):
                     lightcurve_dfs.append(atlas_df)
+
+        ##===== Prepare the ASAS-SN data =====##
+        asassn_data = target.target_data.get("asassn", None)
+        if asassn_data is not None:
+            asassn_lc = asassn_data.lightcurve
+            if (asassn_lc is not None) and (not asassn_lc.empty):
+                asassn_df = prepare_asassn_data(
+                    asassn_data,
+                    average_epochs=self.asassn_average_epochs,
+                    rolling_window=self.asassn_rolling_window,
+                    badqual_mask=self.asassn_badqual_mask,
+                    **tags,
+                )
+                if len(asassn_df) > 0:
+                    lightcurve_dfs.append(asassn_df)
 
         ##===== Prepare the YSE data =====##
         yse_data = target.target_data.get("yse", None)
