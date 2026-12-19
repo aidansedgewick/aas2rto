@@ -79,6 +79,14 @@ class MockAsasSnServer:
         self.job_ids_by_idempotency_key = {}
         self.next_job_id = "J_done00"
         self.submit_status_code = 201
+        self.status_code = 200
+        self.status_data = {
+            "open": True,
+            "paused": False,
+            "message": "",
+            "caller": {"tier": "verified", "images_left_today": 99000},
+            "limits": {"fixed_part_charge": 450},
+        }
 
     @staticmethod
     def access_key_for(job_id: str) -> str:
@@ -122,11 +130,7 @@ class MockAsasSnServer:
         if timeout is None:
             raise ValueError("no timeout")
         if url.endswith("/forced/status"):
-            status_data = {
-                "open": True,
-                "caller": {"tier": "verified", "images_left_today": 99000},
-            }
-            return MockResponse(url, 200, status_data)
+            return MockResponse(url, self.status_code, self.status_data)
 
         url_parts = url.rstrip("/").split("/")
         is_result = url_parts[-1] == "result"

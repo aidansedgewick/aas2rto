@@ -86,6 +86,9 @@ class AsasSnQueryManager(LightcurveQueryManager):
     # Required by LightcurveQueryManager, but unused: files are named by target_id.
     id_resolving_order = ("asassn",)
     submitted_jobs_filename = "submitted_jobs.json"
+    # Images charged per job on top of those measured; the status reply has
+    # the current value under limits.fixed_part_charge.
+    default_fixed_part_charge = 450
     default_config = {
         "credentials": None,
         "method": "subtraction",
@@ -137,6 +140,7 @@ class AsasSnQueryManager(LightcurveQueryManager):
         self.throttled_target_ids: list[str] = []
         self.server_throttled = False
         self.submit_not_before = 0.0  # time.time() from server's retry_after
+        self.fixed_part_charge = self.default_fixed_part_charge
 
     def build_client_from_credentials(self) -> AsasSnClient:
         credentials = self.config.get("credentials", None)
@@ -153,6 +157,60 @@ class AsasSnQueryManager(LightcurveQueryManager):
 
     def get_lightcurve_filepath(self, target_id: str, fmt: str = "csv") -> Path:
         return self.paths_lookup["lightcurves"] / f"{target_id}.{fmt}"
+
+    def move_lightcurve_to_current_id(self, target: Target) -> Path:
+        """Lightcurve files are named by target_id, which changes when a target
+        is renamed (eg. to its TNS name). If this target's file is under an
+        older id (kept in alt_ids), rename it. Returns the current path.
+        Until targets have a stable uid: see claude/issues.md."""
+        current_filepath = self.get_lightcurve_filepath(target.target_id)
+        if current_filepath.exists():
+            return current_filepath
+        for alt_id in target.alt_ids.values():
+            old_filepath = self.get_lightcurve_filepath(alt_id)
+            if old_filepath.exists():
+                old_filepath.replace(current_filepath)
+                self.logger.info(f"renamed LC {alt_id} -> {target.target_id}")
+                break
+        return current_filepath
+
+    def update_submitted_job_ids(self):
+        """Re-key jobs (and pending idempotency keys) whose target was renamed
+        after submission: TargetLookup.get() resolves the old id."""
+        for job_lookup in (self.submitted_jobs, self.pending_idempotency_keys):
+            for submitted_id in list(job_lookup.keys()):
+                target = self.target_lookup.get(submitted_id, None)
+                if target is None or target.target_id == submitted_id:
+                    continue
+                job_value = job_lookup.pop(submitted_id)
+                if target.target_id in job_lookup:
+                    # Two merged targets both had jobs: keep the current one's.
+                    msg = f"drop {submitted_id} job: {target.target_id} has one"
+                    self.logger.warning(msg)
+                    continue
+                job_lookup[target.target_id] = job_value
+
+    def read_images_left_today(self) -> int:
+        """How many images we may still spend today. 0 if the service is closed
+        or paused, or the status can't be read: submitting would fail anyway."""
+        try:
+            status = self.asassn_client.get_forced_photom_status()
+        except requests.HTTPError as e:
+            self.logger.warning(f"can't read ASAS-SN status ({e}): no new jobs")
+            return 0
+        if not status.get("open", False) or status.get("paused", False):
+            message = status.get("message", "")
+            self.logger.warning(f"ASAS-SN forced photometry closed: {message}")
+            return 0
+        limits = status.get("limits", {})
+        self.fixed_part_charge = limits.get(
+            "fixed_part_charge", self.default_fixed_part_charge
+        )
+        images_left_today = status.get("caller", {}).get("images_left_today", None)
+        if images_left_today is None:
+            self.logger.warning("status has no caller.images_left_today: no new jobs")
+            return 0
+        return images_left_today
 
     def get_submitted_jobs_filepath(self) -> Path:
         return self.paths_lookup["jobs"] / self.submitted_jobs_filename
@@ -205,6 +263,8 @@ class AsasSnQueryManager(LightcurveQueryManager):
         return job_result
 
     def recover_submitted_jobs(self):
+        self.update_submitted_job_ids()
+
         finished_target_ids = []
         ongoing_target_ids = []
         error_target_ids = []
@@ -270,7 +330,7 @@ class AsasSnQueryManager(LightcurveQueryManager):
             if last_score < minimum_score:
                 low_score = low_score + 1
                 continue
-            lightcurve_filepath = self.get_lightcurve_filepath(target_id)
+            lightcurve_filepath = self.move_lightcurve_to_current_id(target)
             if calc_file_age(lightcurve_filepath, t_ref) < update_interval:
                 recently_updated = recently_updated + 1
                 continue
@@ -354,27 +414,39 @@ class AsasSnQueryManager(LightcurveQueryManager):
         submitted_target_ids = []
         throttled_target_ids = []
         self.server_throttled = time.time() < self.submit_not_before
+        self.update_submitted_job_ids()
+
+        images_left_today = 0
+        if not self.server_throttled and target_id_list:
+            images_left_today = self.read_images_left_today()
 
         request_tracker = RequestTracker.start(
             max_query_time=self.config["max_query_time"]
         )
-        for target_id in target_id_list:
+        for candidate_id in target_id_list:
             if not request_tracker.safe_to_query():
                 break
+            target = self.target_lookup.get(candidate_id, None)
+            if target is None:
+                msg = f"{candidate_id} target does not exist!"
+                self.logger.warning(msg)
+                warnings.warn(UnknownTargetWarning(msg))
+                continue
+            target_id = target.target_id  # candidate_id may be an older name
+
             if target_id in self.submitted_jobs:
                 continue  # Already waiting on the server
+            if target_id in throttled_target_ids:
+                continue  # Listed twice, under an old and a new name
             if self.server_throttled:
                 throttled_target_ids.append(target_id)
                 continue
             if len(self.submitted_jobs) >= self.config["max_submitted"]:
                 throttled_target_ids.append(target_id)
                 continue
-
-            target = self.target_lookup.get(target_id, None)
-            if target is None:
-                msg = f"{target_id} target does not exist!"
-                self.logger.warning(msg)
-                warnings.warn(UnknownTargetWarning(msg))
+            if images_left_today < self.fixed_part_charge:
+                # Each job costs at least the fixed charge: wait for tomorrow.
+                throttled_target_ids.append(target_id)
                 continue
 
             try:
@@ -387,6 +459,8 @@ class AsasSnQueryManager(LightcurveQueryManager):
                 continue
             if submission.is_submitted:
                 submitted_target_ids.append(target_id)
+                # Lower bound: the images measured are charged on top.
+                images_left_today = images_left_today - self.fixed_part_charge
             elif submission.is_throttled:
                 throttled_target_ids.append(target_id)
                 self.server_throttled = True
@@ -406,7 +480,8 @@ class AsasSnQueryManager(LightcurveQueryManager):
         return submitted_target_ids, throttled_target_ids
 
     def load_single_lightcurve(self, target_id: str, t_ref: Time = None):
-        lightcurve_filepath = self.get_lightcurve_filepath(target_id)
+        target = self.target_lookup[target_id]
+        lightcurve_filepath = self.move_lightcurve_to_current_id(target)
         if not lightcurve_filepath.exists():
             return None
         lightcurve = pd.read_csv(lightcurve_filepath)

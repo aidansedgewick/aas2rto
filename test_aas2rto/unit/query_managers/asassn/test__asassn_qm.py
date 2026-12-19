@@ -421,6 +421,198 @@ class Test__SubmitNewJobs:
         assert asassn_qm.submitted_jobs == {}
 
 
+class Test__DailyAllowance:
+    def test__read_images_left(self, asassn_qm: AsasSnQueryManager, mock_asassn_server):
+        # Arrange
+        mock_asassn_server.status_data["limits"]["fixed_part_charge"] = 500
+
+        # Act
+        images_left_today = asassn_qm.read_images_left_today()
+
+        # Assert
+        assert images_left_today == 99000
+        assert asassn_qm.fixed_part_charge == 500
+
+    @pytest.mark.parametrize("status_key, value", [("open", False), ("paused", True)])
+    def test__closed_or_paused(
+        self, asassn_qm: AsasSnQueryManager, mock_asassn_server, status_key, value
+    ):
+        # Arrange
+        mock_asassn_server.status_data[status_key] = value
+
+        # Assert
+        assert asassn_qm.read_images_left_today() == 0
+
+    def test__status_http_error(self, asassn_qm: AsasSnQueryManager, mock_asassn_server):
+        # Arrange
+        mock_asassn_server.status_code = 503
+
+        # Assert
+        assert asassn_qm.read_images_left_today() == 0
+
+    def test__no_images_left_field(
+        self, asassn_qm: AsasSnQueryManager, mock_asassn_server
+    ):
+        # Arrange
+        mock_asassn_server.status_data["caller"] = {}
+
+        # Assert
+        assert asassn_qm.read_images_left_today() == 0
+
+    def test__stop_when_allowance_used(
+        self, asassn_qm: AsasSnQueryManager, mock_asassn_server
+    ):
+        # Arrange: enough for two jobs' fixed charge, not three.
+        mock_asassn_server.status_data["caller"]["images_left_today"] = 1000
+        asassn_target_ids = ["T_good", "T_better", "T_faint"]
+
+        # Act
+        submitted, throttled = asassn_qm.submit_new_jobs(asassn_target_ids)
+
+        # Assert
+        assert submitted == ["T_good", "T_better"]
+        assert throttled == ["T_faint"]  # First in line tomorrow
+        assert len(mock_asassn_server.submitted_payloads) == 2
+
+    def test__closed_service_submits_nothing(
+        self, asassn_qm: AsasSnQueryManager, mock_asassn_server
+    ):
+        # Arrange
+        mock_asassn_server.status_data["open"] = False
+
+        # Act
+        submitted, throttled = asassn_qm.submit_new_jobs(["T_good"])
+
+        # Assert
+        assert submitted == []
+        assert throttled == ["T_good"]
+        assert mock_asassn_server.submitted_payloads == []
+
+    def test__no_status_request_without_candidates(
+        self, asassn_qm: AsasSnQueryManager, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        def fail_status():
+            raise AssertionError("status should not be requested")
+
+        monkeypatch.setattr(
+            asassn_qm.asassn_client, "get_forced_photom_status", fail_status
+        )
+
+        # Act
+        submitted, throttled = asassn_qm.submit_new_jobs([])
+
+        # Assert
+        assert submitted == []
+
+
+def rename_target(target_lookup: TargetLookup, old_id: str, new_id: str) -> Target:
+    """As TNS matching does: add the new name to alt_ids, then make it the id."""
+    target = target_lookup[old_id]
+    target.alt_ids["tns"] = new_id
+    target.target_id = new_id
+    target_lookup.update_target_id_mappings()
+    return target
+
+
+class Test__RenamedTargets:
+    def test__job_rekeyed(self, asassn_qm: AsasSnQueryManager):
+        # Arrange
+        asassn_qm.submitted_jobs = {"T_good": build_job_info("J_running00")}
+        rename_target(asassn_qm.target_lookup, "T_good", "SN 2026abc")
+
+        # Act
+        asassn_qm.update_submitted_job_ids()
+
+        # Assert
+        assert asassn_qm.submitted_jobs == {"SN 2026abc": build_job_info("J_running00")}
+
+    def test__pending_idempotency_key_rekeyed(self, asassn_qm: AsasSnQueryManager):
+        # Arrange
+        asassn_qm.pending_idempotency_keys = {"T_good": "key_abc"}
+        rename_target(asassn_qm.target_lookup, "T_good", "SN 2026abc")
+
+        # Act
+        asassn_qm.update_submitted_job_ids()
+
+        # Assert
+        assert asassn_qm.pending_idempotency_keys == {"SN 2026abc": "key_abc"}
+
+    def test__merged_targets_keep_current_job(self, asassn_qm: AsasSnQueryManager):
+        # Arrange: T_good is renamed to T_better's id, as if merged.
+        asassn_qm.submitted_jobs = {
+            "T_good": build_job_info("J_old"),
+            "T_better": build_job_info("J_kept"),
+        }
+        target = asassn_qm.target_lookup["T_good"]
+        target.target_id = "T_better"
+        asassn_qm.target_lookup.id_mapping["T_good"] = "T_better"
+
+        # Act
+        asassn_qm.update_submitted_job_ids()
+
+        # Assert
+        assert asassn_qm.submitted_jobs == {"T_better": build_job_info("J_kept")}
+
+    def test__no_duplicate_submit_after_rename(
+        self, asassn_qm: AsasSnQueryManager, mock_asassn_server
+    ):
+        # Arrange
+        asassn_qm.submitted_jobs = {"T_good": build_job_info("J_running00")}
+        rename_target(asassn_qm.target_lookup, "T_good", "SN 2026abc")
+
+        # Act
+        submitted, throttled = asassn_qm.submit_new_jobs(["SN 2026abc", "T_good"])
+
+        # Assert
+        assert submitted == []
+        assert mock_asassn_server.submitted_payloads == []
+
+    def test__recovered_under_new_id(self, asassn_qm: AsasSnQueryManager):
+        # Arrange
+        asassn_qm.submitted_jobs = {"T_good": build_job_info("J_done00")}
+        rename_target(asassn_qm.target_lookup, "T_good", "SN 2026abc")
+
+        # Act
+        finished, ongoing, errors = asassn_qm.recover_submitted_jobs()
+
+        # Assert
+        assert finished == ["SN 2026abc"]
+        assert asassn_qm.get_lightcurve_filepath("SN 2026abc").exists()
+        assert not asassn_qm.get_lightcurve_filepath("T_good").exists()
+
+    def test__lightcurve_file_moved_on_load(
+        self, asassn_qm: AsasSnQueryManager, asassn_lightcurve: pd.DataFrame
+    ):
+        # Arrange
+        asassn_lightcurve.to_csv(asassn_qm.get_lightcurve_filepath("T_good"), index=False)
+        rename_target(asassn_qm.target_lookup, "T_good", "SN 2026abc")
+
+        # Act
+        lightcurve = asassn_qm.load_single_lightcurve("SN 2026abc")
+
+        # Assert
+        assert len(lightcurve) == 3
+        assert asassn_qm.get_lightcurve_filepath("SN 2026abc").exists()
+        assert not asassn_qm.get_lightcurve_filepath("T_good").exists()
+
+    def test__file_age_checked_after_rename(
+        self, asassn_qm: AsasSnQueryManager, t_fixed: Time
+    ):
+        # Arrange: a fresh file under the old name means "recently updated".
+        old_filepath = asassn_qm.get_lightcurve_filepath("T_good")
+        old_filepath.write_text("mjd,mag\n")
+        t_write = t_fixed - 0.5 * u.day
+        os.utime(old_filepath, (t_write.unix, t_write.unix))
+        rename_target(asassn_qm.target_lookup, "T_good", "SN 2026abc")
+
+        # Act
+        selected = asassn_qm.select_lightcurves_to_query(t_ref=t_fixed)
+
+        # Assert
+        assert selected == ["T_better"]  # Not re-queried just for the rename
+
+
 class Test__RecoverSubmittedJobs:
     def test__recover(self, asassn_qm: AsasSnQueryManager, mock_asassn_server):
         # Arrange
