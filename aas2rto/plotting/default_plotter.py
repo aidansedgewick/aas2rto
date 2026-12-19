@@ -96,6 +96,9 @@ class DefaultLightcurvePlotter:
         # Atlas
         atlas_colors = {"atlasc": "C9", "atlaso": "C1"}  # cyan, orange
         atlas_labels = {"atlasc": "ATLAS-$c$", "atlaso": "ATLAS-$o$"}
+        # ASAS-SN: not C2, the colour of ZTF-g
+        asassn_colors = {"asassng": "C8"}
+        asassn_labels = {"asassng": "ASAS-SN-$g$"}
         # YSE
         ps1_colors = {"g": "C2", "r": "C3", "i": "C4", "z": "C5", "y": "C6", "w": "C7"}
         yse_colors = {f"ps1::{b}": color for b, color in ps1_colors.items()}
@@ -109,20 +112,29 @@ class DefaultLightcurvePlotter:
         self.plot_colors = {
             **ztf_colors,
             **atlas_colors,
+            **asassn_colors,
             **lsst_colors,
             **yse_colors,
             "no_band": "k",
         }
-        self.plot_labels = {**ztf_labels, **atlas_labels, **yse_labels, **lsst_labels}
+        self.plot_labels = {
+            **ztf_labels,
+            **atlas_labels,
+            **asassn_labels,
+            **yse_labels,
+            **lsst_labels,
+        }
 
         ztf_shapes = {x: "o" for x in ztf_colors.keys()}
         atlas_shapes = {x: "o" for x in atlas_colors.keys()}
+        asassn_shapes = {x: "D" for x in asassn_colors.keys()}
         lsst_shapes = {x: "s" for x in lsst_colors.keys()}
         yse_shapes = {x: "^" for x in yse_colors.keys()}
         swift_shapes = {f"uvot::{x}": "v" for x in "u b v uvw1 uvw2 uvm1 uvm2".split()}
         self.plot_shapes = {
             **ztf_shapes,
             **atlas_shapes,
+            **asassn_shapes,
             **lsst_shapes,
             **yse_shapes,
             **swift_shapes,

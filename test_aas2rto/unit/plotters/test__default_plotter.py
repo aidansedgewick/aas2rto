@@ -67,6 +67,15 @@ class Test__PlotterInit:
 
 
 class Test__PlotPhotomMethod:
+    def test__asassn_band_style(self, t_plot: Time):
+        # Act
+        plotter = DefaultLightcurvePlotter(t_ref=t_plot)
+
+        # Assert: distinct from ZTF-g, which is also a g band.
+        assert plotter.plot_colors["asassng"] != plotter.plot_colors["ztfg"]
+        assert plotter.plot_labels["asassng"] == "ASAS-SN-$g$"
+        assert plotter.plot_shapes["asassng"] == "D"
+
     def test__plot_photom(
         self, lc_plotter: DefaultLightcurvePlotter, target_to_plot: Target
     ):

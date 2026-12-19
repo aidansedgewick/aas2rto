@@ -20,9 +20,12 @@ from astropy.visualization import ZScaleInterval
 import sncosmo
 
 from aas2rto.target import Target
+from aas2rto.modeling.sncosmo_bandpasses import register_bandpass_aliases
 from aas2rto.plotting.default_plotter import DefaultLightcurvePlotter
 
 logger = getLogger(__name__.split(".")[-1])
+
+register_bandpass_aliases()  # eg. 'asassng'
 
 
 def plot_sncosmo_lightcurve(
