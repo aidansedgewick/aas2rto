@@ -1,4 +1,7 @@
 import json
+import os
+import re
+import time
 import warnings
 from pathlib import Path
 
@@ -7,11 +10,12 @@ import requests
 
 from astropy.time import Time
 
-from aas2rto.exc import UnknownTargetWarning
+from aas2rto.exc import ConfigError, ConfigWarning, UnknownTargetWarning
 from aas2rto.query_managers.asassn.asassn_client import (
     AsasSnClient,
     AsasSnJobResult,
     AsasSnJobStatus,
+    AsasSnSubmission,
 )
 from aas2rto.query_managers.base import LightcurveQueryManager
 from aas2rto.query_managers.registry import qm_registry
@@ -21,22 +25,52 @@ from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.files import calc_file_age
 from aas2rto.utils.transport import RequestTracker
 
-BJD_TO_MJD_OFFSET = 2400000.5
+JD_TO_MJD_OFFSET = 2400000.5
+OWNER_READ = 0o400
+GROUP_OR_OTHER_WRITE = 0o022
+
+
+def parse_file_permissions(permissions: str) -> int:
+    """'600', '0600' or '0o640' -> int, as for chmod.
+
+    Must be a quoted string: in YAML an unquoted 600 is the decimal number 600,
+    and 0600 is read as octal by PyYAML but not by YAML 1.2 parsers."""
+    if not isinstance(permissions, str):
+        raise ConfigError(
+            f"submitted_jobs_file_permissions={permissions!r}: write it as a quoted "
+            "octal string, eg. '600' (owner only) or '640' (group can read)"
+        )
+    octal_digits = permissions.lower()
+    if octal_digits.startswith("0o"):
+        octal_digits = octal_digits[2:]
+    if not re.fullmatch(r"0?[0-7]{3}", octal_digits):
+        raise ConfigError(
+            f"submitted_jobs_file_permissions='{permissions}' is not three octal "
+            "digits (0-7), eg. '600'. Setuid, setgid and sticky bits aren't allowed."
+        )
+    file_permissions = int(octal_digits, 8)
+    if not file_permissions & OWNER_READ:
+        raise ConfigError(
+            f"submitted_jobs_file_permissions='{permissions}': the owner must be "
+            "able to read the file, which is read back on startup"
+        )
+    if file_permissions & GROUP_OR_OTHER_WRITE:
+        msg = (
+            f"submitted_jobs_file_permissions='{permissions}' lets others write "
+            "the file, and so change which jobs are read"
+        )
+        warnings.warn(ConfigWarning(msg))
+    return file_permissions
 
 
 def process_asassn_lightcurve(lightcurve: pd.DataFrame) -> pd.DataFrame:
-    """Add 'mjd' and 'jd' columns from ASAS-SN's 'bjd'.
-
-    BJD differs from JD by at most ~8 minutes (light travel time across
-    Earth's orbit): small next to ASAS-SN's ~1 day cadence, so we use it
-    directly rather than converting properly."""
+    """Add 'mjd' from ASAS-SN's 'JD' column."""
     processed_lightcurve = lightcurve.copy()
     if processed_lightcurve.empty:
-        bjd_values = []
+        mjd_values = []
     else:
-        bjd_values = processed_lightcurve["bjd"].to_numpy()
-    processed_lightcurve.insert(0, "jd", bjd_values)
-    processed_lightcurve.insert(0, "mjd", [x - BJD_TO_MJD_OFFSET for x in bjd_values])
+        mjd_values = processed_lightcurve["JD"].to_numpy() - JD_TO_MJD_OFFSET
+    processed_lightcurve.insert(0, "mjd", mjd_values)
     return processed_lightcurve
 
 
@@ -54,53 +88,68 @@ class AsasSnQueryManager(LightcurveQueryManager):
     submitted_jobs_filename = "submitted_jobs.json"
     default_config = {
         "credentials": None,
-        "method": None,
+        "method": "subtraction",
         "aperture_px": None,
-        "max_submitted": 10,
+        "lightcurve_query_lookback": 30.0,
+        "max_submitted": 4,
         "max_query_time": 180.0,
         "timeout": 90.0,
         "query_faint_limit": 17.0,
         "query_stale_limit": 7.0,
         "query_lightcurve_age": 2.0,
         "query_minimum_score": 0.0,
+        "submitted_jobs_file_permissions": "600",
     }
     required_config_parameters = ("credentials",)
     config_comments = {
-        "credentials": "{'forced_key': <>}: the forced-photometry key, NOT the v3 token",
-        "method": "Photometry method sent with each job [default: server's]",
-        "aperture_px": "Aperture radius [pixels] [default: server's]",
-        "max_submitted": "Max jobs waiting at once",
+        "credentials": "{'api_token': <>}: Sky Patrol API token, from your account page",
+        "method": "'subtraction' (difference flux), 'subtraction_ref', 'aperture'",
+        "aperture_px": "Aperture: 0.75, 1, 1.25, 1.5, 2 or 3 [default: server's]",
+        "lightcurve_query_lookback": "First query for a target covers this long [days]",
+        "max_submitted": "Max jobs waiting at once (server: 4 for verified accounts)",
         "max_query_time": "Stop querying after this long in total [s]",
         "timeout": "Timeout for each request [s]",
         "query_faint_limit": "Don't query if last data is fainter than this [mag]",
         "query_stale_limit": "Don't query if last data is older than this [days]",
         "query_lightcurve_age": "Skip re-query if last query is newer than this [days]",
         "query_minimum_score": "Skip targets if last science_score is below this",
+        "submitted_jobs_file_permissions": (
+            "Quoted octal, as for chmod: '600' (owner only) or '640' (group can "
+            "read). The file holds each job's access key"
+        ),
     }
     required_directories = ("lightcurves", "jobs")
 
     def __init__(self, config: dict, target_lookup: TargetLookup, parent_path: Path):
         super().__init__(config, target_lookup, parent_path)
 
+        self.submitted_jobs_file_permissions = parse_file_permissions(
+            self.config["submitted_jobs_file_permissions"]
+        )
         self.asassn_client = self.build_client_from_credentials()
 
-        # {target_id: job_id}. The server can't list our jobs, so keep them on disk.
-        self.submitted_jobs: dict[str, str] = self.read_submitted_jobs()
+        # {target_id: {"job_id": ..., "access_key": ...}}. The server can't list
+        # our jobs, and each job needs its own key to read: keep them on disk.
+        self.submitted_jobs: dict[str, dict] = self.read_submitted_jobs()
+        # {target_id: idempotency_key} for submits that timed out: retrying with
+        # the same key gets the same job, instead of paying for a second one.
+        self.pending_idempotency_keys: dict[str, str] = {}
         self.throttled_target_ids: list[str] = []
         self.server_throttled = False
+        self.submit_not_before = 0.0  # time.time() from server's retry_after
 
     def build_client_from_credentials(self) -> AsasSnClient:
         credentials = self.config.get("credentials", None)
         bad_credential_msg = (
-            "ASAS-SN config must contain dict 'credentials' with key 'forced_key'. eg.\n"
-            "    credentials: {forced_key: abc123}"
+            "ASAS-SN config must contain dict 'credentials' with key 'api_token' "
+            "(your Sky Patrol API token). eg.\n    credentials: {api_token: abc123}"
         )
         if not isinstance(credentials, dict):
             raise AsasSnCredentialError(bad_credential_msg)
-        forced_key = credentials.get("forced_key", None)
-        if forced_key is None:
+        api_token = credentials.get("api_token", None)
+        if api_token is None:
             raise AsasSnCredentialError(bad_credential_msg)
-        return AsasSnClient(forced_key)
+        return AsasSnClient(api_token, timeout=self.config["timeout"])
 
     def get_lightcurve_filepath(self, target_id: str, fmt: str = "csv") -> Path:
         return self.paths_lookup["lightcurves"] / f"{target_id}.{fmt}"
@@ -108,7 +157,7 @@ class AsasSnQueryManager(LightcurveQueryManager):
     def get_submitted_jobs_filepath(self) -> Path:
         return self.paths_lookup["jobs"] / self.submitted_jobs_filename
 
-    def read_submitted_jobs(self) -> dict[str, str]:
+    def read_submitted_jobs(self) -> dict[str, dict]:
         submitted_jobs_filepath = self.get_submitted_jobs_filepath()
         if not submitted_jobs_filepath.exists():
             return {}
@@ -116,23 +165,31 @@ class AsasSnQueryManager(LightcurveQueryManager):
             return json.load(f)
 
     def write_submitted_jobs(self):
+        """Holds job access keys, so it's written with
+        submitted_jobs_file_permissions (default '600', owner only), not
+        open()'s default (usually 644, readable by all)."""
         submitted_jobs_filepath = self.get_submitted_jobs_filepath()
         temporary_filepath = submitted_jobs_filepath.with_suffix(".tmp")
-        with open(temporary_filepath, "w") as f:
+        # A mode is only applied when a file is created: remove any leftover.
+        temporary_filepath.unlink(missing_ok=True)
+        with open(temporary_filepath, "w", opener=self.open_with_permissions) as f:
             json.dump(self.submitted_jobs, f, indent=2)
         temporary_filepath.replace(submitted_jobs_filepath)  # Atomic: no half-file
 
+    def open_with_permissions(self, path: str, flags: int) -> int:
+        """Create owner-only, then set the configured mode exactly: fchmod
+        isn't reduced by the umask, as the mode given to os.open is."""
+        file_descriptor = os.open(path, flags, 0o600)
+        os.fchmod(file_descriptor, self.submitted_jobs_file_permissions)
+        return file_descriptor
+
     def recover_job_data(
-        self, target_id: str, job_id: str, save_lightcurve: bool = True
+        self, target_id: str, job_id: str, access_key: str, save_lightcurve: bool = True
     ) -> AsasSnJobResult:
         """Does NOT add lightcurves to target."""
         job_result = self.asassn_client.recover_job_data(
-            job_id,
-            return_type="pandas",
-            timeout=self.config["timeout"],
-            delete_finished=False,  # Delete them all in one go.
+            job_id, access_key, return_type="pandas"
         )
-
         if not job_result.job_status.is_finished:
             return job_result
         if job_result.job_status is AsasSnJobStatus.EXPIRED:
@@ -147,21 +204,22 @@ class AsasSnQueryManager(LightcurveQueryManager):
             lightcurve.to_csv(lightcurve_filepath, index=False)
         return job_result
 
-    def recover_submitted_jobs(self, delete_finished_jobs: bool = True):
+    def recover_submitted_jobs(self):
         finished_target_ids = []
         ongoing_target_ids = []
         error_target_ids = []
         expired_target_ids = []
-        finished_job_ids = []
 
         request_tracker = RequestTracker.start(
             max_query_time=self.config["max_query_time"]
         )
-        for target_id, job_id in list(self.submitted_jobs.items()):
+        for target_id, job_info in list(self.submitted_jobs.items()):
             if not request_tracker.safe_to_query():
                 break
             try:
-                job_result = self.recover_job_data(target_id, job_id)
+                job_result = self.recover_job_data(
+                    target_id, job_info["job_id"], job_info["access_key"]
+                )
             except requests.exceptions.ReadTimeout:
                 self.logger.error(f"Timeout recovering {target_id}: break")
                 break
@@ -171,22 +229,17 @@ class AsasSnQueryManager(LightcurveQueryManager):
                 ongoing_target_ids.append(target_id)
                 continue
 
+            # Finished jobs aren't cancelled: the server drops results after 72h.
             self.submitted_jobs.pop(target_id)
             if job_status is AsasSnJobStatus.EXPIRED:
                 # Not a failure: forget the job, and it's chosen again next time.
                 expired_target_ids.append(target_id)
                 continue
             finished_target_ids.append(target_id)
-            finished_job_ids.append(job_id)
             if job_status is AsasSnJobStatus.RETURNED_WITH_ERROR:
                 error_target_ids.append(target_id)
 
         self.write_submitted_jobs()
-        if delete_finished_jobs and finished_job_ids:
-            self.asassn_client.delete_jobs(
-                finished_job_ids, timeout=self.config["timeout"]
-            )
-
         self.logger.info(
             f"{len(finished_target_ids)} finished ({len(error_target_ids)} errors), "
             f"{len(ongoing_target_ids)} ongoing, {len(expired_target_ids)} expired"
@@ -250,37 +303,57 @@ class AsasSnQueryManager(LightcurveQueryManager):
         self.logger.info(f"{len(score_series)} suitable targets")
         return score_series.index.to_list()
 
-    def prepare_job_payload(self, target: Target) -> dict:
-        job_payload = {"ra_deg": target.coord.ra.deg, "dec_deg": target.coord.dec.deg}
-        for optional_key in ("method", "aperture_px"):
-            if self.config[optional_key] is not None:
-                job_payload[optional_key] = self.config[optional_key]
-        return job_payload
+    def prepare_job_parameters(self, target: Target) -> dict:
+        """The result replaces the saved file, so a re-query starts where the
+        saved lightcurve starts (as ATLAS does). Measurements the server already
+        has are reused ('existing_ok', default true)."""
+        job_parameters = {
+            "ra_deg": target.coord.ra.deg,
+            "dec_deg": target.coord.dec.deg,
+            "method": self.config["method"],
+        }
+        if self.config["aperture_px"] is not None:
+            job_parameters["aperture_px"] = self.config["aperture_px"]
 
-    def submit_job(self, target: Target) -> requests.Response | None:
+        existing_lightcurve = target.get_target_data(self.name).lightcurve
+        if existing_lightcurve is not None and len(existing_lightcurve) > 0:
+            job_parameters["jd_min"] = existing_lightcurve["JD"].min() - 1e-3
+        else:
+            job_parameters["last_days"] = self.config["lightcurve_query_lookback"]
+        return job_parameters
+
+    def submit_job(self, target: Target) -> AsasSnSubmission | None:
+        target_id = target.target_id
         if target.coord is None:
-            self.logger.warning(f"{target.target_id} has no coordinates: skip submit")
+            self.logger.warning(f"{target_id} has no coordinates: skip submit")
             return None
 
-        job_payload = self.prepare_job_payload(target)
-        response = self.asassn_client.submit_forced_photom_job(
-            job_payload, timeout=self.config["timeout"]
+        job_parameters = self.prepare_job_parameters(target)
+        idempotency_key = self.pending_idempotency_keys.setdefault(
+            target_id, AsasSnClient.new_idempotency_key()
         )
-        if response.status_code in (AsasSnClient.JOB_SUBMITTED, AsasSnClient.JOB_EXISTS):
-            self.submitted_jobs[target.target_id] = response.json()["job_id"]
-        elif response.status_code == AsasSnClient.JOB_THROTTLED:
-            pass  # Caller decides what to do.
-        else:
+        submission = self.asassn_client.submit_forced_photom_job(
+            job_parameters, idempotency_key=idempotency_key
+        )
+        # Got an answer: a later submit for this target is a new request.
+        self.pending_idempotency_keys.pop(target_id)
+
+        if submission.is_submitted:
+            self.submitted_jobs[target_id] = {
+                "job_id": submission.job_id,
+                "access_key": submission.access_key,
+            }
+        elif not submission.is_throttled:
             self.logger.error(
-                f"{target.target_id} submit status "
-                f"\033[33;1m{response.status_code}\033[0m: {response.reason}"
+                f"{target_id} submit status \033[33;1m{submission.http_code}\033[0m: "
+                f"{submission.error}: {submission.message}"
             )
-        return response
+        return submission
 
     def submit_new_jobs(self, target_id_list: list[str]):
         submitted_target_ids = []
         throttled_target_ids = []
-        self.server_throttled = False
+        self.server_throttled = time.time() < self.submit_not_before
 
         request_tracker = RequestTracker.start(
             max_query_time=self.config["max_query_time"]
@@ -305,19 +378,23 @@ class AsasSnQueryManager(LightcurveQueryManager):
                 continue
 
             try:
-                response = self.submit_job(target)
+                submission = self.submit_job(target)
             except (requests.exceptions.ReadTimeout, requests.ConnectionError) as e:
+                # Idempotency key kept: the next try won't make a second job.
                 self.logger.error(f"break after {type(e).__name__} for {target_id}")
                 break
-            if response is None:
+            if submission is None:
                 continue
-            if target_id in self.submitted_jobs:
+            if submission.is_submitted:
                 submitted_target_ids.append(target_id)
-            elif response.status_code == AsasSnClient.JOB_THROTTLED:
+            elif submission.is_throttled:
                 throttled_target_ids.append(target_id)
                 self.server_throttled = True
+                retry_after = submission.retry_after or 0.0
+                self.submit_not_before = time.time() + retry_after
                 self.logger.warning(
-                    "\033[33;1mASAS-SN THROTTLED\033[0m: no more jobs for now..."
+                    f"\033[33;1mASAS-SN THROTTLED\033[0m ({submission.error}): "
+                    f"no more jobs for {retry_after:.0f}s"
                 )
 
         self.write_submitted_jobs()

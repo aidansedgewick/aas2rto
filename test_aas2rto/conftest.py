@@ -820,7 +820,7 @@ def yse_config(yse_credentials: dict, yse_explorer_queries: dict):
 
 @pytest.fixture
 def asassn_config():
-    return {"credentials": {"forced_key": "forced_key_1234"}}
+    return {"credentials": {"api_token": "api_token_1234"}}
 
 
 @pytest.fixture
