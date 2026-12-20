@@ -22,18 +22,20 @@ class GitPublisher(BasePublisher):
 
     name = "git"
 
-    default_deploy_key_path = "~/.ssh/aas2rto_deploy_key"
-
     default_config = {
         "publish_interval": 1800.0,
         "branch": "main",
-        "deploy_key_path": default_deploy_key_path,
         "use_remote": True,
         "remote_url": None,  # Required if use_remote.
         "remote_name": None,  # Required if use_remote.
+        "deploy_key_path": None,  # Required if use_remote: one key per repo.
     }
     required_config_parameters = ("user_email",)  # Commits need it, even if local.
-    remote_config_parameters = ("remote_url", "remote_name")  # Not needed if local.
+    remote_config_parameters = (  # Not needed if local.
+        "remote_url",
+        "remote_name",
+        "deploy_key_path",
+    )
     expected_config_parameters = (*required_config_parameters, *default_config.keys())
     config_comments = {
         "user_email": "Email for the commits",
@@ -44,7 +46,10 @@ class GitPublisher(BasePublisher):
         "remote_name": "Required if use_remote. Name for the remote, eg. 'origin'",
         "publish_interval": "Min time between publishes (commits) [s]",
         "branch": "Branch to commit on, and force-push to (its history is replaced)",
-        "deploy_key_path": "Private key with write access to the repo",
+        "deploy_key_path": (
+            "Required if use_remote. Private key with write access to the repo, "
+            "eg. '~/.ssh/<repo>_deploy_key'"
+        ),
         "use_remote": "Push to remote. If False: commit only, remote params not needed",
     }
 
@@ -68,10 +73,9 @@ class GitPublisher(BasePublisher):
             )
 
         # Some checks on deploy key
-        deploy_key_path = self.config.get("deploy_key_path", None)
-        if deploy_key_path is None:
-            deploy_key_path = self.default_deploy_key_path
-        self.config["deploy_key_path"] = Path(deploy_key_path).expanduser()
+        deploy_key_path = self.config["deploy_key_path"]
+        if deploy_key_path is not None:
+            self.config["deploy_key_path"] = Path(deploy_key_path).expanduser()
         if self.use_remote and not self.config["deploy_key_path"].exists():
             msg = (
                 f"No deploy key found at {deploy_key_path}.\n"

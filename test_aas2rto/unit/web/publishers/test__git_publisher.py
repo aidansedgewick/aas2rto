@@ -165,26 +165,18 @@ class Test__InitPublisher:
         # Assert
         assert gp.config["branch"] == "main"  # Added to config
 
-    def test__default_deploy_key_path(
-        self,
-        git_config: dict,
-        web_base_path: Path,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+    def test__deploy_key_path_str_becomes_path(
+        self, git_config: dict, web_base_path: Path
     ):
         # Arrange
-        default_key_path = tmp_path / "default_deploy_key"
-        default_key_path.touch()
-        monkeypatch.setitem(
-            GitPublisher.default_config, "deploy_key_path", str(default_key_path)
-        )  # Not the real ~/.ssh/... key!
-        git_config.pop("deploy_key_path")
+        key_path = git_config["deploy_key_path"]
+        git_config["deploy_key_path"] = str(key_path)
 
         # Act
         gp = GitPublisher(git_config, web_base_path)
 
         # Assert
-        assert gp.config["deploy_key_path"] == default_key_path
+        assert gp.config["deploy_key_path"] == key_path
 
     def test__missing_deploy_key_raises(self, git_config: dict, web_base_path: Path):
         # Arrange
@@ -355,7 +347,9 @@ class Test__UseRemoteDefault:
         # Assert
         assert patched_publisher.use_remote is True
 
-    @pytest.mark.parametrize("remote_key", ["remote_url", "remote_name"])
+    @pytest.mark.parametrize(
+        "remote_key", ["remote_url", "remote_name", "deploy_key_path"]
+    )
     def test__missing_remote_key_raises_by_default(
         self, git_config: dict, web_base_path: Path, remote_key: str
     ):
@@ -378,6 +372,18 @@ class Test__LocalOnly:
         assert publisher.use_remote is False
         assert publisher.config["remote_url"] is None
         assert publisher.config["remote_name"] is None
+
+    def test__init_without_deploy_key_path(
+        self, local_git_config: dict, web_base_path: Path
+    ):
+        # Arrange
+        local_git_config.pop("deploy_key_path")
+
+        # Act
+        publisher = GitPublisher(local_git_config, web_base_path)
+
+        # Assert
+        assert publisher.config["deploy_key_path"] is None
 
     def test__missing_deploy_key_allowed(
         self, local_git_config: dict, web_base_path: Path
