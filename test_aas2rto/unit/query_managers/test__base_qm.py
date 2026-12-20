@@ -8,7 +8,7 @@ from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
 from aas2rto import paths
-from aas2rto.exc import UnexpectedKeysError, UnknownTargetWarning
+from aas2rto.exc import MissingKeysError, UnexpectedKeysError, UnknownTargetWarning
 from aas2rto.query_managers.base import (
     BaseQueryManager,
     LightcurveQueryManager,
@@ -117,6 +117,23 @@ class CoolKafkaQM(KafkaQueryManager):
 class DefaultConfigQM(BaseQueryManager):
     name = "default_config_qm"
     default_config = {"a": 1, "nested": {"x": 1}}
+
+    def perform_all_tasks(self, iteration: int, t_ref: Time = None):
+        pass
+
+
+class RequiredConfigQM(BaseQueryManager):
+    name = "required_config_qm"
+    default_config = {"a": 1}
+    required_config_parameters = ("token",)
+
+    def perform_all_tasks(self, iteration: int, t_ref: Time = None):
+        pass
+
+
+class RequiredNoDefaultsQM(BaseQueryManager):
+    name = "required_no_defaults_qm"
+    required_config_parameters = ("token",)
 
     def perform_all_tasks(self, iteration: int, t_ref: Time = None):
         pass
@@ -267,6 +284,33 @@ class Test__InitConfig:
         # Assert
         assert qm.config == {"anything": 100}
         assert user_config == {"anything": 1}
+
+
+class Test__RequiredConfig:
+    def test__required_key_given(self, tmp_path: Path):
+        # Act
+        qm = RequiredConfigQM({"token": "abc"}, TargetLookup(), tmp_path)
+
+        # Assert
+        assert qm.config == {"a": 1, "token": "abc"}
+
+    def test__missing_required_key_raises(self, tmp_path: Path):
+        # Act
+        with pytest.raises(MissingKeysError):
+            RequiredConfigQM({"a": 2}, TargetLookup(), tmp_path)
+
+    def test__required_key_none_raises(self, tmp_path: Path):
+        # Arrange
+        user_config = {"token": None}  # 'token:' with no value in YAML
+
+        # Act
+        with pytest.raises(MissingKeysError):
+            RequiredConfigQM(user_config, TargetLookup(), tmp_path)
+
+    def test__missing_required_key_raises_without_defaults(self, tmp_path: Path):
+        # Act
+        with pytest.raises(MissingKeysError):
+            RequiredNoDefaultsQM({}, TargetLookup(), tmp_path)
 
 
 class Test__ProcessPaths:

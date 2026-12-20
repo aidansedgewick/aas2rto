@@ -141,7 +141,7 @@ class Test__YSEQMInit:
         yse_config.pop("credentials")
 
         # Act
-        with pytest.raises(YSEClientError):
+        with pytest.raises(MissingKeysError):
             qm = YSEQueryManager(yse_config, tlookup, tmp_path)
 
     def test__credentials_missing_key_raises(

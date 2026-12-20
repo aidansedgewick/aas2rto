@@ -44,8 +44,8 @@ class BaseQueryManager(abc.ABC):
     """
 
     default_config: dict = None
-    # Options the user must provide, which have no usable default. This documents the
-    # config (eg. for scripts/generate_blank_config.py): each QM still validates them.
+    # Options the user must provide (not as None), which have no default. Checked in
+    # __init__ (MissingKeysError), and listed by scripts/generate_blank_config.py.
     required_config_parameters: tuple[str, ...] = ()
     required_directories: tuple[str] = ()
     can_run_concurrently: bool = False
@@ -107,10 +107,20 @@ class BaseQueryManager(abc.ABC):
         # Check the config
         if not self.default_config:
             # No defaults to check against: keep every key, unchecked (as before).
-            self.config = merge_config({}, config, name=self.name, warn=False)
+            self.config = merge_config(
+                {},
+                config,
+                name=self.name,
+                warn=False,
+                required=self.required_config_parameters,
+            )
         else:
             self.config = merge_config(
-                self.default_config, config, name=self.name, raise_exc=True
+                self.default_config,
+                config,
+                name=self.name,
+                raise_exc=True,
+                required=self.required_config_parameters,
             )
 
         # Assign the target lookup

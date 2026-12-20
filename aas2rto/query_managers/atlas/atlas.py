@@ -50,7 +50,6 @@ class AtlasQueryManager(LightcurveQueryManager):
     comment_delim = ":"
     id_resolving_order = ("tns", "atlas", "yse", "ztf", "lsst", "ls4")
     default_config = {
-        "credentials": None,
         # "alt_id_priority": DEFAULT_ID_PRIORITY,
         "project_identifier": None,
         "lightcurve_query_lookback": 30.0,
@@ -109,16 +108,13 @@ class AtlasQueryManager(LightcurveQueryManager):
         return self.paths_lookup["lightcurves"] / f"{target_id}.{fmt}"
 
     def process_credentials(self):
-        credentials: dict = self.config.get("credentials", None)
+        credentials: dict = self.config["credentials"]  # Required: never None.
         bad_credential_msg = (
             "ATLAS config must contain dict 'credentials' with "
             "key 'token' OR 'username' and 'password'. eg.\n    "
             "credentials: {token: 292834932}\n        ----OR----\n    "  # NO f-str
             "credentials: {username: myuser, password: mypass}"  # NO f-str
         )
-        if credentials is None:
-            raise AtlasCredentialError(bad_credential_msg)
-
         self.token = credentials.get("token", None)  # attr mainly for testing.
         username = credentials.get("username", None)  # Not an attr
         password = credentials.get("password", None)  # DEFINIETLY not an attr.

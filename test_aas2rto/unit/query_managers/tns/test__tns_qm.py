@@ -8,6 +8,7 @@ import pandas as pd
 from astropy import units as u
 from astropy.time import Time
 
+from aas2rto.exc import MissingKeysError
 from aas2rto.target_lookup import TargetLookup
 
 from aas2rto.query_managers.tns.tns import TNSQueryManager, TNSCredentialError
@@ -66,7 +67,7 @@ class Test__InitQM:
         tns_config.pop("credentials")
 
         # Act
-        with pytest.raises(TNSCredentialError):
+        with pytest.raises(MissingKeysError):
             qm = TNSQueryManager(tns_config, tlookup, tmp_path)
 
     def test__missing_credential_key(
