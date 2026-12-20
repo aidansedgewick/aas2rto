@@ -264,6 +264,8 @@ class FinkBaseQueryManager(LightcurveQueryManager, KafkaQueryManager, abc.ABC):
             exc_class=BadKafkaConfigError,
         )
 
+        # Safe to normalise in place: self.config is merge_config's deep copy,
+        # so the user's config is not modified.
         topics = self.kafka_config["topics"]
         if isinstance(topics, str):
             self.kafka_config["topics"] = [topics]
