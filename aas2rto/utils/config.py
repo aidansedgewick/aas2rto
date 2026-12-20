@@ -173,6 +173,22 @@ def replace_deprecated_config_keys(
     return config
 
 
+def split_use_flag(config: Mapping | None) -> tuple[bool, dict]:
+    """Return (use, other_config): the 'use' value, and a new dict of the other keys.
+
+    Does not modify config. 'use' defaults to True. None (a YAML key with no
+    value) is treated as {}.
+
+    Parameters
+    ----------
+    config : Mapping or None
+        eg. one messenger's or publisher's config section.
+    """
+    other_config = dict(config or {})
+    use = other_config.pop("use", True)
+    return use, other_config
+
+
 def merge_config(
     default: Mapping,
     user: Mapping | None,

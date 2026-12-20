@@ -11,6 +11,7 @@ from astropy.time import Time
 from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
+from aas2rto.utils.config import split_use_flag
 
 from aas2rto.messaging.base import BaseMessenger
 from aas2rto.messaging.registry import messenger_registry
@@ -84,9 +85,9 @@ class MessagingManager:
     def initialize_messengers(self):
         self.messengers: dict[str, BaseMessenger] = {}
 
-        for msgr_name, msgr_config in self.messengers_config.items():
+        for msgr_name, user_msgr_config in self.messengers_config.items():
 
-            use_msgr = msgr_config.pop("use", True)
+            use_msgr, msgr_config = split_use_flag(user_msgr_config)
             if not use_msgr:
                 logger.info(f"Skip messenger {msgr_name} init")
                 continue

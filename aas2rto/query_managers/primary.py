@@ -12,7 +12,11 @@ from aas2rto.query_managers.base import BaseQueryManager
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.query_managers.registry import qm_registry  # qm_reg. is a SINGLETON
 from aas2rto.query_managers.result import QueryManagerResult
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import (
+    check_unexpected_config_keys,
+    merge_config,
+    split_use_flag,
+)
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -31,19 +35,20 @@ class PrimaryQueryManager:
         path_manager: PathManager,
     ):
 
-        # First pop the dict for configuring the PRIMARY (ie. this class)
-        primary_config = config.pop("primary", {})
-        self.primary_config = self.default_primary_config.copy()
-        self.primary_config.update(primary_config)
-        check_unexpected_config_keys(
-            self.primary_config,
+        # The 'primary' section configures this class; everything else is a QM.
+        self.primary_config = merge_config(
             self.default_primary_config,
-            name="primary_qm",
+            config.get("primary"),
+            name="query_managers.primary",
             raise_exc=True,
         )
+        self.qm_configs = {
+            qm_name: qm_config
+            for qm_name, qm_config in config.items()
+            if qm_name != "primary"
+        }
 
-        # Now set check that all the QMs we have are correct
-        self.qm_configs = config  # Everything else is for QMs to be initialised.
+        # Now check that all the QMs we have are correct
         unknown_qm_configs = check_unexpected_config_keys(
             self.qm_configs.keys(),
             qm_registry.all(),
@@ -69,12 +74,12 @@ class PrimaryQueryManager:
 
     def initialize_query_managers(self):
         self.qm_order: list = []
-        for qm_name, qm_config in self.qm_configs.items():
+        for qm_name, user_qm_config in self.qm_configs.items():
 
-            if qm_config is None:
+            if user_qm_config is None:
                 continue
 
-            use_qm = qm_config.pop("use", True)
+            use_qm, qm_config = split_use_flag(user_qm_config)
             if not use_qm:
                 logger.info(f"Skip {qm_name} init (parameter 'use'={use_qm})")
                 continue

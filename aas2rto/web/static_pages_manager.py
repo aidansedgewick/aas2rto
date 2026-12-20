@@ -23,7 +23,11 @@ from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.exc import UnexpectedKeysError, UnknownPublisherError
 from aas2rto.web.publishers import BasePublisher, PublisherResult, publisher_registry
-from aas2rto.utils.config import check_unexpected_config_keys, merge_config
+from aas2rto.utils.config import (
+    check_unexpected_config_keys,
+    merge_config,
+    split_use_flag,
+)
 from aas2rto.utils.common import format_link_as_html
 from aas2rto.utils.files import calc_file_age
 
@@ -134,8 +138,9 @@ class StaticPagesManager:
         self.check_for_unknown_publisher_configs(publisher_configs)
 
         for publisher_name, PublisherClass in publisher_registry.all().items():
-            publisher_config: dict = publisher_configs.get(publisher_name) or {}
-            use_publisher = publisher_config.pop("use", True)
+            use_publisher, publisher_config = split_use_flag(
+                publisher_configs.get(publisher_name)
+            )
             if publisher_config and use_publisher:
                 publisher = PublisherClass(publisher_config, self.web_base_path)
                 self.publishers[publisher_name] = publisher

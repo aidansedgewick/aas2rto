@@ -12,7 +12,48 @@ from aas2rto.exc import (
     UnexpectedKeysWarning,
     UnknownQueryManagerError,
 )
-from aas2rto.utils.config import merge_config, replace_deprecated_config_keys
+from aas2rto.utils.config import (
+    merge_config,
+    replace_deprecated_config_keys,
+    split_use_flag,
+)
+
+
+class Test__SplitUseFlag:
+    def test__use_false(self):
+        # Act
+        use, other_config = split_use_flag({"use": False, "token": "abc"})
+
+        # Assert
+        assert use is False
+        assert other_config == {"token": "abc"}
+
+    def test__use_defaults_true(self):
+        # Act
+        use, other_config = split_use_flag({"token": "abc"})
+
+        # Assert
+        assert use is True
+        assert other_config == {"token": "abc"}
+
+    def test__none_is_empty(self):
+        # Act
+        use, other_config = split_use_flag(None)
+
+        # Assert
+        assert use is True
+        assert other_config == {}
+
+    def test__config_not_modified(self):
+        # Arrange
+        config = {"use": False, "token": "abc"}
+
+        # Act
+        use, other_config = split_use_flag(config)
+        other_config["token"] = "xyz"
+
+        # Assert
+        assert config == {"use": False, "token": "abc"}
 
 
 class Test__ReplaceDeprecatedConfigKeys:
