@@ -76,6 +76,14 @@ class Test__TelegramInit:
         with pytest.raises(MissingKeysError):
             msgr = TelegramMessenger(telegram_config)
 
+    def test__none_token_raises(self, telegram_config: dict):
+        # Arrange
+        telegram_config["token"] = None
+
+        # Act
+        with pytest.raises(MissingKeysError):
+            TelegramMessenger(telegram_config)
+
     def test__bot_failing_returns_none(
         self, telegram_config: dict, monkeypatch: pytest.MonkeyPatch
     ):

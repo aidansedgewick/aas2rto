@@ -1,3 +1,4 @@
+import warnings
 from types import MappingProxyType
 
 import pytest
@@ -5,6 +6,8 @@ import pytest
 from aas2rto.exc import (
     ConfigError,
     DeprecatedConfigKeyWarning,
+    MissingKeysError,
+    MissingRequiredConfigKeyError,
     UnexpectedKeysError,
     UnexpectedKeysWarning,
     UnknownQueryManagerError,
@@ -182,3 +185,59 @@ class Test__MergeConfig:
         # Act
         with pytest.raises(ConfigError, match="should be a mapping"):
             merge_config(default, user, name="test")
+
+    def test__required_key_given(self):
+        # Arrange
+        default = {"a": 1}
+        user = {"token": "abc"}
+
+        # Act
+        config = merge_config(default, user, required=("token",))
+
+        # Assert
+        assert config == {"a": 1, "token": "abc"}
+
+    def test__missing_required_raises(self):
+        # Arrange
+        default = {"a": 1}
+        user = {}
+
+        # Act
+        with pytest.raises(MissingKeysError, match="token"):
+            merge_config(default, user, required=("token",))
+
+    def test__required_none_counts_as_missing(self):
+        # Arrange
+        default = {"a": 1}
+        user = {"token": None}
+
+        # Act
+        with pytest.raises(MissingKeysError, match="token"):
+            merge_config(default, user, required=("token",))
+
+    def test__missing_required_custom_exc_class(self):
+        # Arrange
+        default = {"a": 1}
+        user = {}
+
+        # Act
+        with pytest.raises(MissingRequiredConfigKeyError):
+            merge_config(
+                default,
+                user,
+                required=("token",),
+                missing_exc_class=MissingRequiredConfigKeyError,
+            )
+
+    def test__required_not_unexpected(self):
+        # Arrange
+        default = {"a": 1}
+        user = {"token": "abc"}
+
+        # Act
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UnexpectedKeysWarning)
+            config = merge_config(default, user, required=("token",))
+
+        # Assert
+        assert config == {"a": 1, "token": "abc"}

@@ -376,8 +376,8 @@ class Test__LocalOnly:
 
         # Assert
         assert publisher.use_remote is False
-        assert "remote_url" not in publisher.config
-        assert "remote_name" not in publisher.config
+        assert publisher.config["remote_url"] is None
+        assert publisher.config["remote_name"] is None
 
     def test__missing_deploy_key_allowed(
         self, local_git_config: dict, web_base_path: Path

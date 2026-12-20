@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import abc
-import copy
 import shlex
 import shutil
 import socket
@@ -10,7 +9,7 @@ import time
 from logging import getLogger
 from pathlib import Path
 
-from aas2rto.utils.config import check_unexpected_config_keys, check_missing_config_keys
+from aas2rto.utils.config import merge_config
 from aas2rto.web.publishers.base import BasePublisher
 from aas2rto.web.publishers.result import PublisherResult
 
@@ -53,25 +52,13 @@ class BaseSshPublisher(BasePublisher):
 
     def __init__(self, config: dict, web_base_path: Path):
 
-        self.config = copy.deepcopy(self.default_config)
-        self.config.update(config)
-
         config_name = f"web.static_pages.publishers.{self.name}"
-        expected_config_parameters = (
-            *self.required_config_parameters,
-            *self.default_config.keys(),
-        )
-        check_unexpected_config_keys(
-            self.config,
-            expected_config_parameters,
+        self.config = merge_config(
+            self.default_config,
+            config,
             name=config_name,
             raise_exc=True,
-        )
-        check_missing_config_keys(
-            self.config,
-            self.required_config_parameters,
-            name=config_name,
-            raise_exc=True,
+            required=self.required_config_parameters,
         )
 
         self.ssh_key_path = self.expand_existing_path("ssh_key_path")

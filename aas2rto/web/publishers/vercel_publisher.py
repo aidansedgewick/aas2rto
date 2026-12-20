@@ -8,7 +8,7 @@ from logging import getLogger
 from pathlib import Path
 
 from aas2rto.exc import MissingKeysError
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 from aas2rto.utils.transport import RequestTracker
 from aas2rto.web.publishers.base import BasePublisher
 from aas2rto.web.publishers.registry import publisher_registry
@@ -252,11 +252,9 @@ class VercelPublisher(BasePublisher):
     }
 
     def __init__(self, config: dict, web_base_path: Path):
-        self.config = self.default_config.copy()
-        self.config.update(config)
-        check_unexpected_config_keys(
-            self.config,
+        self.config = merge_config(
             self.default_config,
+            config,
             name="web.static_pages.publishers.vercel",
             raise_exc=True,
         )
