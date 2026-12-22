@@ -585,13 +585,278 @@ class Test__MergeTargetsUtil:
 
         # Act
         with pytest.warns(DuplicateDataWarning):
-            merged = merge_targets([basic_target, other_target], sort=True)
+            merged = merge_targets([basic_target, other_target], survivor="oldest")
             # 'other_target' should be 'base'
 
         # Assert
         assert merged.target_id == "T01"  # from 'other_target'
         assert merged.alt_ids["src01"] == "T00"  # from 'basic_target'
         assert merged.alt_ids["src02"] == "target_A"
+
+    def test__oldest_survives_by_default(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.creation_time = Time(60001.0, format="mjd")
+        other_target.creation_time = Time(60000.0, format="mjd")
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target])
+
+        # Assert
+        assert merged is other_target
+        assert merged.target_id == "T01"
+        assert np.isclose(merged.creation_time.mjd, 60000.0)
+
+    def test__science_histories_combined(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.science_score_history = [(10.0, 60001.0), (12.0, 60002.0)]
+        other_target.science_score_history = [(5.0, 60000.0), (99.0, 60002.0)]
+        basic_target.science_rank_history = [(3, 60002.0)]
+        other_target.science_rank_history = [(7, 60000.0), (1, 60002.0)]
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor=None, merge_histories=True
+            )
+
+        # Assert
+        assert merged.target_id == "T00"
+        # survivor wins at equal mjd; others fill gaps; sorted by mjd.
+        expected_scores = [(5.0, 60000.0), (10.0, 60001.0), (12.0, 60002.0)]
+        assert merged.science_score_history == expected_scores
+        assert merged.science_rank_history == [(7, 60000.0), (3, 60002.0)]
+
+    def test__obs_histories_combined(self, basic_target: Target, other_target: Target):
+        # Arrange
+        basic_target.obs_score_history = {"lasilla": [(1.0, 60001.0)]}
+        other_target.obs_score_history = {
+            "lasilla": [(2.0, 60000.0), (8.0, 60001.0)],
+            "palomar": [(3.0, 60001.0)],
+        }
+        other_target.obs_rank_history = {"palomar": [(4, 60001.0)]}
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor=None, merge_histories=True
+            )
+
+        # Assert
+        assert merged.obs_score_history["lasilla"] == [(2.0, 60000.0), (1.0, 60001.0)]
+        assert merged.obs_score_history["palomar"] == [(3.0, 60001.0)]
+        assert merged.obs_rank_history == {"palomar": [(4, 60001.0)]}
+
+    def test__models_and_lightcurve_fill_gaps_only(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.models["salt"] = "basic_salt"
+        basic_target.models_t_ref["salt"] = 60001.0
+        other_target.models["salt"] = "other_salt"
+        other_target.models_t_ref["salt"] = 60002.0
+        other_target.models["peak"] = "other_peak"
+        other_target.models_t_ref["peak"] = 60002.0
+        other_target.compiled_lightcurve = "other_lc"
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target], survivor=None)
+
+        # Assert
+        assert merged.models == {"salt": "basic_salt", "peak": "other_peak"}
+        assert merged.models_t_ref == {"salt": 60001.0, "peak": 60002.0}
+        assert merged.compiled_lightcurve == "other_lc"  # survivor had none
+
+    def test__survivor_lightcurve_kept(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.compiled_lightcurve = "basic_lc"
+        other_target.compiled_lightcurve = "other_lc"
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target], survivor=None)
+
+        # Assert
+        assert merged.compiled_lightcurve == "basic_lc"
+
+    def test__messages_and_flags_combined(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.last_message_time = Time(60001.0, format="mjd")
+        other_target.last_message_time = Time(60003.0, format="mjd")
+        other_target.sudo_messages = ["sudo_msg"]
+        other_target.updated = True
+        other_target.send_updates = True
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target], survivor=None)
+
+        # Assert
+        assert np.isclose(merged.last_message_time.mjd, 60003.0)
+        assert merged.sudo_messages == ["sudo_msg"]
+        assert merged.updated
+        assert merged.send_updates
+
+    def test__last_message_time_none_on_other_kept(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.last_message_time = Time(60001.0, format="mjd")
+        assert other_target.last_message_time is None
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target], survivor=None)
+
+        # Assert
+        assert np.isclose(merged.last_message_time.mjd, 60001.0)
+
+    def test__histories_not_merged_by_default(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.science_score_history = [(10.0, 60001.0)]
+        other_target.science_score_history = [(5.0, 60000.0)]
+        other_target.science_rank_history = [(7, 60000.0)]
+        other_target.obs_score_history = {"lasilla": [(2.0, 60000.0)]}
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target])
+
+        # Assert
+        assert merged.science_score_history == [(10.0, 60001.0)]
+        assert merged.science_rank_history == []
+        assert merged.obs_score_history == {}
+
+    def test__highest_score_survives(self, basic_target: Target, other_target: Target):
+        # Arrange
+        basic_target.creation_time = Time(60000.0, format="mjd")  # older
+        other_target.creation_time = Time(60001.0, format="mjd")
+        basic_target.science_score_history = [(10.0, 60002.0)]
+        other_target.science_score_history = [(50.0, 60002.0)]
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor="highest_score"
+            )
+
+        # Assert
+        assert merged is other_target
+        assert merged.science_score_history == [(50.0, 60002.0)]
+
+    def test__highest_score_uses_latest_score(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.science_score_history = [(100.0, 60001.0), (1.0, 60002.0)]
+        other_target.science_score_history = [(5.0, 60002.0)]
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor="highest_score"
+            )
+
+        # Assert
+        assert merged is other_target
+
+    @pytest.mark.parametrize("bad_score", [None, -np.inf, np.nan])
+    def test__highest_score_unscored_never_wins(
+        self, basic_target: Target, other_target: Target, bad_score
+    ):
+        # Arrange
+        basic_target.creation_time = Time(60000.0, format="mjd")  # older
+        other_target.creation_time = Time(60001.0, format="mjd")
+        if bad_score is not None:
+            basic_target.science_score_history = [(bad_score, 60002.0)]
+        other_target.science_score_history = [(-5.0, 60002.0)]  # negative is fine
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor="highest_score"
+            )
+
+        # Assert
+        assert merged is other_target
+
+    def test__highest_score_tie_goes_to_oldest(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.creation_time = Time(60001.0, format="mjd")
+        other_target.creation_time = Time(60000.0, format="mjd")  # older
+        basic_target.science_score_history = [(10.0, 60002.0)]
+        other_target.science_score_history = [(10.0, 60002.0)]
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor="highest_score"
+            )
+
+        # Assert
+        assert merged is other_target
+
+    def test__highest_score_none_scored_goes_to_oldest(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.creation_time = Time(60001.0, format="mjd")
+        other_target.creation_time = Time(60000.0, format="mjd")  # older
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets(
+                [basic_target, other_target], survivor="highest_score"
+            )
+
+        # Assert
+        assert merged is other_target
+
+    def test__survivor_none_keeps_list_order(
+        self, basic_target: Target, other_target: Target
+    ):
+        # Arrange
+        basic_target.creation_time = Time(60001.0, format="mjd")  # newer
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):
+            merged = merge_targets([basic_target, other_target], survivor=None)
+
+        # Assert
+        assert merged is basic_target
+
+    def test__bad_survivor_raises(self, basic_target: Target, other_target: Target):
+        # Act
+        with pytest.raises(ValueError):
+            merge_targets([basic_target, other_target], survivor="youngest")
+
+    @pytest.mark.parametrize("sort, expected_id", [(True, "T01"), (False, "T00")])
+    def test__sort_deprecated(
+        self, basic_target: Target, other_target: Target, sort, expected_id
+    ):
+        # Arrange
+        basic_target.creation_time = Time(60001.0, format="mjd")  # newer
+
+        # Act
+        with pytest.warns(DeprecationWarning):
+            with pytest.warns(DuplicateDataWarning):
+                merged = merge_targets([basic_target, other_target], sort=sort)
+
+        # Assert
+        assert merged.target_id == expected_id
 
     def test__empty_list_fails(self):
         # Act
@@ -619,7 +884,7 @@ class Test__ConsolidateTargetsMethod:
         # Act
         with pytest.warns(DuplicateDataWarning):
             # expect warning when src01 is overwritte
-            tl.consolidate_targets(sort=True)
+            tl.consolidate_targets()
 
         # Assert
         assert set(tl.keys()) == set(["T00", "T01"])
@@ -633,6 +898,36 @@ class Test__ConsolidateTargetsMethod:
         assert tl["T00"].alt_ids["src03"] == "T00x"
 
         assert set(tl["T00"].target_data.keys()) == set(["src01", "src03"])
+
+    def test__survivor_and_merge_histories_passed_on(self, tl: TargetLookup):
+        # Arrange
+        tl["T00"].creation_time = Time(60000.0, format="mjd")  # older
+        tl["T00"].science_score_history = [(1.0, 60002.0)]
+        coord = SkyCoord(180.0, 0.0, unit="deg")
+        t00x = Target(
+            "T00x", coord=coord, source="src03", t_ref=Time(60001.0, format="mjd")
+        )
+        t00x.science_score_history = [(9.0, 60001.5), (5.0, 60002.0)]
+        tl.add_target(t00x)
+
+        # Act
+        tl.consolidate_targets(survivor="highest_score", merge_histories=True)
+
+        # Assert
+        assert set(tl.keys()) == set(["T00x"])
+        expected_scores = [(9.0, 60001.5), (5.0, 60002.0)]  # T00 entry at 60002 lost
+        assert tl["T00x"].science_score_history == expected_scores
+        assert tl.id_mapping["T00"] == "T00x"
+
+    def test__bad_survivor_raises_without_groups(self, tl: TargetLookup):
+        # Act
+        with pytest.raises(ValueError):
+            tl.consolidate_targets(survivor="youngest")
+
+    def test__sort_deprecated(self, tl: TargetLookup):
+        # Act
+        with pytest.warns(DeprecationWarning):
+            tl.consolidate_targets(sort=True)
 
     def test__no_fail_on_empty_tlookup(self, empty_tl: TargetLookup):
         # Act

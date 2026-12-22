@@ -287,9 +287,22 @@ class TargetLookup:
         return removed_targets
 
     def consolidate_targets(
-        self, seplimit=5 * u.arcsec, sort=False, warn_overwrite=True
+        self,
+        seplimit=5 * u.arcsec,
+        survivor: str = "oldest",
+        merge_histories: bool = False,
+        warn_overwrite: bool = True,
+        sort: bool = None,
     ):
+        """
+        Merge targets within `seplimit` of each other. See `merge_targets` for
+        `survivor`, `merge_histories`, `warn_overwrite` and (deprecated) `sort`.
+        """
         logger.info("find duplicated targets and merge...")
+        survivor = survivor_from_deprecated_sort(survivor, sort)
+        if survivor is not None and survivor not in SURVIVOR_CHOICES:
+            msg = f"survivor={survivor!r}: use one of {SURVIVOR_CHOICES} or None"
+            raise ValueError(msg)
 
         target_ids = []
         coord_list = []
@@ -327,7 +340,10 @@ class TargetLookup:
                 targets_to_merge.append(target_ii)
                 ids_to_merge.append(target_id)
             merged = merge_targets(
-                targets_to_merge, sort=sort, warn_overwrite=warn_overwrite
+                targets_to_merge,
+                survivor=survivor,
+                merge_histories=merge_histories,
+                warn_overwrite=warn_overwrite,
             )
             self.add_target(merged)
 
@@ -396,20 +412,113 @@ def dfs_util(connected: list, vert: int, edges: dict, visited: dict, depth=0):
     return connected
 
 
-def merge_targets(targets: list[Target], sort=False, warn_overwrite=True):
+def merge_target_histories(survivor_target: Target, other_target: Target):
+    """Add other_target's score/rank history entries into survivor_target's."""
+    survivor_target.science_score_history = merge_history_entries(
+        survivor_target.science_score_history, other_target.science_score_history
+    )
+    survivor_target.science_rank_history = merge_history_entries(
+        survivor_target.science_rank_history, other_target.science_rank_history
+    )
+    for obs_name, history in other_target.obs_score_history.items():
+        survivor_target.obs_score_history[obs_name] = merge_history_entries(
+            survivor_target.obs_score_history.get(obs_name, []), history
+        )
+    for obs_name, history in other_target.obs_rank_history.items():
+        survivor_target.obs_rank_history[obs_name] = merge_history_entries(
+            survivor_target.obs_rank_history.get(obs_name, []), history
+        )
+
+
+def merge_history_entries(survivor_history: list, other_history: list) -> list:
+    """
+    Combine two histories of (value, mjd) tuples. Keep every survivor entry;
+    add other entries only at mjds the survivor has no entry for.
+    Returns a new list, sorted by mjd.
+    """
+    survivor_mjds = set(mjd for value, mjd in survivor_history)
+    extra_entries = [entry for entry in other_history if entry[1] not in survivor_mjds]
+    return sorted(list(survivor_history) + extra_entries, key=lambda entry: entry[1])
+
+
+SURVIVOR_CHOICES = ("oldest", "highest_score")
+
+
+def survivor_from_deprecated_sort(survivor: str, sort: bool = None) -> str:
+    """Map the deprecated `sort` argument onto `survivor`."""
+    if sort is None:
+        return survivor
+    msg = (
+        "'sort' is deprecated: use survivor='oldest' (sort=True) "
+        "or survivor=None (sort=False)"
+    )
+    warnings.warn(DeprecationWarning(msg), stacklevel=3)
+    return "oldest" if sort else None
+
+
+def latest_finite_science_score(target: Target) -> float:
+    """Latest science score, or None if the target is unscored or non-finite."""
+    score = target.get_latest_science_score()
+    if score is None or not np.isfinite(score):
+        return None
+    return score
+
+
+def order_targets_for_merge(targets: list[Target], survivor: str = "oldest"):
+    """
+    Return `targets` ordered so that the survivor is first.
+
+    survivor="oldest": by creation_time.
+    survivor="highest_score": highest finite latest science score first, then
+        oldest. Unscored and non-finite (eg. rejected) targets come last.
+    survivor=None: keep the order given.
+    """
+    if survivor is None:
+        return list(targets)
+    if survivor == "oldest":
+        return sorted(targets, key=lambda target: target.creation_time.mjd)
+    if survivor == "highest_score":
+
+        def sort_key(target: Target):
+            score = latest_finite_science_score(target)
+            has_score = score is not None
+            return (not has_score, -(score or 0.0), target.creation_time.mjd)
+
+        return sorted(targets, key=sort_key)
+    msg = f"survivor={survivor!r}: use one of {SURVIVOR_CHOICES} or None"
+    raise ValueError(msg)
+
+
+def merge_targets(
+    targets: list[Target],
+    survivor: str = "oldest",
+    merge_histories: bool = False,
+    warn_overwrite: bool = True,
+    sort: bool = None,
+):
     """
     Merge all target data into a single target.
-    Choose the first target (ie, with coords, target_id, etc), and
-    add (overwrite) any target_data attributes sequentially
-    for all the remaining targets in the list.
+    The survivor (see `survivor`) keeps its target_id, coord, creation_time and,
+    by default, its own score/rank histories. target_data and alt_ids from the
+    others are added sequentially (overwriting, with a warning). models and
+    compiled_lightcurve from the others only fill gaps.
 
     Parameters
     ----------
     targets: list or tuple
         a list or tuple of any number of targets, with N>0.
         target_data from each will be combined into a single `Target`.
-    sort: bool
-        if true, sort list of `targets` in order target creation before merging.
+    survivor: str or None, default "oldest"
+        which target survives: "oldest" (by creation_time), "highest_score"
+        (latest finite science score; unscored targets last, ties to the oldest),
+        or None to keep the first target in the list as given.
+    merge_histories: bool, default False
+        if True, add the others' score/rank history entries at mjds where the
+        survivor has none. If False, the survivor keeps only its own histories.
+    warn_overwrite: bool, default True
+        warn when target_data from a later target overwrites an earlier one.
+    sort: bool, deprecated
+        use survivor="oldest" (sort=True) or survivor=None (sort=False).
 
     """
 
@@ -418,8 +527,8 @@ def merge_targets(targets: list[Target], sort=False, warn_overwrite=True):
     if any([not isinstance(t, Target) for t in targets]):
         raise NotATargetError(f"Some targets are not Targets!\n{targets}")
 
-    if sort:
-        targets = sorted(targets, key=lambda x: x.creation_time.mjd)
+    survivor = survivor_from_deprecated_sort(survivor, sort)
+    targets = order_targets_for_merge(targets, survivor=survivor)
 
     merged_target = targets[0]
     for target in targets[1:]:
@@ -448,6 +557,28 @@ def merge_targets(targets: list[Target], sort=False, warn_overwrite=True):
             merged_target.alt_ids[alt_key] = alt_id
 
         merged_target.info_messages.extend(target.info_messages)
+        merged_target.sudo_messages.extend(target.sudo_messages)
+
+        if merge_histories:
+            merge_target_histories(merged_target, target)
+
+        for model_key, model in target.models.items():
+            if model_key in merged_target.models:
+                continue
+            merged_target.models[model_key] = model
+            if model_key in target.models_t_ref:
+                merged_target.models_t_ref[model_key] = target.models_t_ref[model_key]
+        if merged_target.compiled_lightcurve is None:
+            merged_target.compiled_lightcurve = target.compiled_lightcurve
+
+        if target.last_message_time is not None:
+            if (
+                merged_target.last_message_time is None
+                or target.last_message_time > merged_target.last_message_time
+            ):
+                merged_target.last_message_time = target.last_message_time
+        merged_target.updated = merged_target.updated or target.updated
+        merged_target.send_updates = merged_target.send_updates or target.send_updates
     target_ids = [t.target_id for t in targets]
     target_ids_str = ", ".join(target_ids)
     merged_target.info_messages.append(f"merged targets: {target_ids_str}")
