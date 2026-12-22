@@ -163,7 +163,7 @@ class RecoveryManager:
 
             target = Target(**target_config)
 
-            if creation_time and last_message_time != "None":
+            if creation_time and creation_time != "None":
                 target.creation_time = Time(creation_time, format="iso")
             if last_message_time and last_message_time != "None":
                 target.last_message_time = Time(last_message_time, format="iso")
