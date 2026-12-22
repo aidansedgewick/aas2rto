@@ -12,7 +12,7 @@ from astropy.time import Time
 
 import matplotlib.pyplot as plt
 
-from aas2rto.exc import UnexpectedKeysError
+from aas2rto.exc import ConfigError, UnexpectedKeysError
 from aas2rto.messaging.messaging_manager import MessagingManager
 from aas2rto.modeling.modeling_manager import ModelingManager
 from aas2rto.path_manager import PathManager
@@ -136,6 +136,25 @@ class Test__SelectorInit:
 
         # Act
         with pytest.raises(UnexpectedKeysError):
+            selector = TargetSelector(empty_aas2rto_config)
+
+    def test__consolidate_defaults(self, empty_aas2rto_config: dict):
+        # Act
+        selector = TargetSelector(empty_aas2rto_config)
+
+        # Assert
+        assert selector.selector_config["consolidate_survivor"] == "oldest"
+        assert selector.selector_config["consolidate_merge_histories"] is False
+
+    @pytest.mark.parametrize("bad_survivor", ["youngest", None])
+    def test__bad_consolidate_survivor_raises(
+        self, empty_aas2rto_config: dict, bad_survivor
+    ):
+        # Arrange
+        empty_aas2rto_config["selector"]["consolidate_survivor"] = bad_survivor
+
+        # Act
+        with pytest.raises(ConfigError):
             selector = TargetSelector(empty_aas2rto_config)
 
 
@@ -343,6 +362,29 @@ class Test__PerformIteration:
         assert len(T00.science_score_history) == 2
         # One from init check, one from "real" score
         assert T00.alt_ids["other_src"] == "AAAA"
+
+    def test__consolidate_highest_score_survives(
+        self, iter_tselector: TargetSelector, t_fixed: Time
+    ):
+        # Arrange
+        iter_tselector.selector_config["consolidate_survivor"] = "highest_score"
+        T00 = iter_tselector.target_lookup["T00"]
+        T_comb = iter_tselector.target_lookup["T_comb"]
+        T00.science_score_history = [(1.0, t_fixed.mjd - 1.0)]
+        T_comb.science_score_history = [(50.0, t_fixed.mjd - 1.0)]
+
+        # Act
+        iter_tselector.perform_iteration(
+            scoring_func,
+            modeling_function=basic_model,
+            lc_plotting_function=basic_plotter,
+            t_ref=t_fixed,
+        )
+
+        # Assert
+        assert set(iter_tselector.target_lookup.keys()) == set(["T_comb", "T300"])
+        assert iter_tselector.target_lookup.id_mapping["T00"] == "T_comb"
+        assert "fink_ztf" in T_comb.target_data  # merged in from T00
 
     def test__invalid_skip_tasks(self, iter_tselector: TargetSelector):
         # Act

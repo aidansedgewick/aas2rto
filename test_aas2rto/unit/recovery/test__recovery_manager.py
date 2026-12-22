@@ -275,6 +275,50 @@ class Test__RecoverFromFile:
         assert np.isclose(T01.coord.dec.deg, 30.0)
         assert np.isclose(T01.base_score, 1.0)
 
+    def test__creation_time_recovered_without_message(
+        self,
+        rec_mgr: RecoveryManager,
+        basic_config: dict,
+        path_mgr: PathManager,
+        t_fixed: Time,
+    ):
+        # Arrange
+        T00 = rec_mgr.target_lookup["T00"]
+        T00.creation_time = Time(60000.0, format="mjd")
+        assert T00.last_message_time is None  # never messaged: the bug case
+        rec_mgr.write_recovery_file(t_ref=t_fixed)
+        new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
+
+        # Act
+        new_rec_mgr.recover_targets_from_file()
+
+        # Assert
+        recovered = new_rec_mgr.target_lookup["T00"]
+        assert np.isclose(recovered.creation_time.mjd, 60000.0)
+        assert recovered.last_message_time is None
+
+    def test__creation_and_message_times_recovered(
+        self,
+        rec_mgr: RecoveryManager,
+        basic_config: dict,
+        path_mgr: PathManager,
+        t_fixed: Time,
+    ):
+        # Arrange
+        T00 = rec_mgr.target_lookup["T00"]
+        T00.creation_time = Time(60000.0, format="mjd")
+        T00.last_message_time = Time(60003.0, format="mjd")
+        rec_mgr.write_recovery_file(t_ref=t_fixed)
+        new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
+
+        # Act
+        new_rec_mgr.recover_targets_from_file()
+
+        # Assert
+        recovered = new_rec_mgr.target_lookup["T00"]
+        assert np.isclose(recovered.creation_time.mjd, 60000.0)
+        assert np.isclose(recovered.last_message_time.mjd, 60003.0)
+
     def test__recover_no_rank_hist(
         self,
         rec_mgr: RecoveryManager,
