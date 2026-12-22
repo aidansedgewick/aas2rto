@@ -40,7 +40,8 @@ from aas2rto.recovery.recovery_manager import RecoveryManager
 from aas2rto.scoring.default_obs_scoring import DefaultObservatoryScoring
 from aas2rto.scoring.scoring_manager import ScoringManager
 from aas2rto.target import Target
-from aas2rto.target_lookup import TargetLookup
+from aas2rto.exc import ConfigError
+from aas2rto.target_lookup import SURVIVOR_CHOICES, TargetLookup
 from aas2rto.web.web_manager import WebManager
 
 from aas2rto.utils.config import check_unexpected_config_keys, merge_config
@@ -106,6 +107,8 @@ class TargetSelector:
         "lazy_compile": True,
         "write_compiled_lightcurves": True,
         "consolidate_seplim": 5 * u.arcsec,
+        "consolidate_survivor": "oldest",  # or "highest_score"
+        "consolidate_merge_histories": False,
         "write_comments": True,
         "delete_opp_target_configs": True,
         "quit_on_exc": False,
@@ -139,6 +142,13 @@ class TargetSelector:
             name="selector",
             raise_exc=True,
         )
+        consolidate_survivor = self.selector_config["consolidate_survivor"]
+        if consolidate_survivor not in SURVIVOR_CHOICES:
+            msg = (
+                f"selector.consolidate_survivor={consolidate_survivor!r}: "
+                f"use one of {SURVIVOR_CHOICES}"
+            )
+            raise ConfigError(msg)
 
         # Unpack all other configs
         self.paths_config = aas2rto_config.get("paths", {})
@@ -415,7 +425,11 @@ class TargetSelector:
         perf_times["qm_tasks"] = time.perf_counter() - t1
 
         # ================== Merge + sort duplicated targets ================= #
-        self.target_lookup.consolidate_targets(seplimit=seplimit)
+        self.target_lookup.consolidate_targets(
+            seplimit=seplimit,
+            survivor=self.selector_config["consolidate_survivor"],
+            merge_histories=self.selector_config["consolidate_merge_histories"],
+        )
         self.target_lookup.update_target_id_mappings()
         self.target_lookup.update_to_preferred_target_id()
 
