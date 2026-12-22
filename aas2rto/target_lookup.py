@@ -155,17 +155,34 @@ class TargetLookup:
             msg = "There are multiple references to targets in TargetLookup"
             warnings.warn(UserWarning(msg))
 
-    def update_target_id_mappings(self):
-        # Fix hanging target_ids first...
-        to_modify = {}
-        for target_id, target in self.lookup.items():
-            if target_id != target.target_id:
-                to_modify[target_id] = target.target_id
+    def update_target_id_mappings(
+        self, survivor: str = "oldest", merge_histories: bool = False
+    ):
+        """
+        Re-key `lookup` by each target's current target_id. Targets that now
+        share a target_id (eg. two renamed to the same TNS name) are merged with
+        `merge_targets(survivor=..., merge_histories=...)`, not overwritten.
+        """
+        n_renamed = sum(key != target.target_id for key, target in self.lookup.items())
+        if n_renamed > 0:
+            logger.info(f"update target_id for {n_renamed} targets")
 
-        if len(to_modify) > 0:
-            logger.info(f"update target_id for {len(to_modify)} targets")
-        for old_id, new_id in to_modify.items():
-            self.lookup[new_id] = self.lookup.pop(old_id)
+        targets_by_id: dict[str, list[Target]] = {}
+        for target in self.lookup.values():
+            targets_by_id.setdefault(target.target_id, []).append(target)
+
+        new_lookup = {}
+        for target_id, target_group in targets_by_id.items():
+            if len(target_group) > 1:
+                msg = f"{len(target_group)} targets share target_id={target_id}: merge"
+                logger.warning(msg)
+                new_lookup[target_id] = merge_targets(
+                    target_group, survivor=survivor, merge_histories=merge_histories
+                )
+            else:
+                new_lookup[target_id] = target_group[0]
+        self.lookup.clear()  # in place: keep the same dict object
+        self.lookup.update(new_lookup)
 
         # Now add any new alt_ids
         for target_id, target in self.lookup.items():
@@ -173,7 +190,12 @@ class TargetLookup:
 
         self._warn_repeat_targets_in_lookup()
 
-    def update_to_preferred_target_id(self, preferred_alt="tns"):
+    def update_to_preferred_target_id(
+        self,
+        preferred_alt="tns",
+        survivor: str = "oldest",
+        merge_histories: bool = False,
+    ):
         to_modify = {}
         for target_id, target in self.lookup.items():
             new_id = target.alt_ids.get(preferred_alt, None)
@@ -181,7 +203,9 @@ class TargetLookup:
                 continue
             target.target_id = new_id
 
-        self.update_target_id_mappings()
+        self.update_target_id_mappings(
+            survivor=survivor, merge_histories=merge_histories
+        )
 
     def reset_updated_targets(self, t_ref: Time = None):
         for target_id, target in self.lookup.items():
@@ -347,7 +371,9 @@ class TargetLookup:
             )
             self.add_target(merged)
 
-        self.update_target_id_mappings()
+        self.update_target_id_mappings(
+            survivor=survivor, merge_histories=merge_histories
+        )
 
 
 def group_nearby_coordinates(coords: SkyCoord, seplimit=5 * u.arcsec) -> list:

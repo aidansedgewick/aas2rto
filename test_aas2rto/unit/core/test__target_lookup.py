@@ -299,6 +299,79 @@ class Test__UpdatePreferredIdMethod:
         assert tl.id_mapping["T01"] == "2025b"
 
 
+class Test__RenameCollisions:
+    def test__two_renamed_to_same_id_merged(
+        self, tl: TargetLookup, other_target: Target
+    ):
+        # Arrange
+        tl["T00"].alt_ids["tns"] = "2025abc"
+        tl["T00"].target_data["src01"] = TargetData(parameters={"z": 0.1})
+        other_target.alt_ids["tns"] = "2025abc"
+        other_target.target_data["src03"] = TargetData(parameters={"p": 1.0})
+        tl.add_target(other_target)
+
+        # Act
+        with pytest.warns(DuplicateDataWarning):  # alt_ids src01/src02 overlap
+            tl.update_to_preferred_target_id()
+
+        # Assert
+        assert set(tl.keys()) == set(["2025abc"])
+        merged = tl["2025abc"]
+        assert set(merged.target_data.keys()) == set(["src01", "src03"])
+        assert tl["2025abc"] is merged
+
+    def test__renamed_onto_existing_key_merged(
+        self, tl: TargetLookup, other_target: Target
+    ):
+        # Arrange
+        other_target.alt_ids = {"src03": "T01"}
+        tl.add_target(other_target)
+        tl["T01"].target_id = "T00"  # eg. preferred id is T00's id
+
+        # Act
+        tl.update_target_id_mappings()
+
+        # Assert
+        assert set(tl.keys()) == set(["T00"])
+        merged = tl["T00"]
+        assert merged.alt_ids["src03"] == "T01"
+        assert merged.alt_ids["src02"] == "target_A"
+        assert tl["T01"] is merged
+
+    def test__survivor_passed_on(self, tl: TargetLookup, other_target: Target):
+        # Arrange
+        other_target.alt_ids = {"src03": "T01", "tns": "2025abc"}
+        tl.add_target(other_target)
+        tl["T00"].alt_ids["tns"] = "2025abc"
+        tl["T00"].creation_time = Time(60000.0, format="mjd")  # older
+        other_target.creation_time = Time(60001.0, format="mjd")
+        tl["T00"].science_score_history = [(1.0, 60002.0)]
+        other_target.science_score_history = [(50.0, 60002.0)]
+
+        # Act
+        tl.update_to_preferred_target_id(survivor="highest_score")
+
+        # Assert
+        assert tl["2025abc"] is other_target
+
+    def test__merge_histories_passed_on(self, tl: TargetLookup, other_target: Target):
+        # Arrange
+        other_target.alt_ids = {"src03": "T01", "tns": "2025abc"}
+        tl.add_target(other_target)
+        tl["T00"].alt_ids["tns"] = "2025abc"
+        tl["T00"].creation_time = Time(60000.0, format="mjd")  # older: survives
+        other_target.creation_time = Time(60001.0, format="mjd")
+        tl["T00"].science_score_history = [(1.0, 60002.0)]
+        other_target.science_score_history = [(50.0, 60001.0)]
+
+        # Act
+        tl.update_to_preferred_target_id(merge_histories=True)
+
+        # Assert
+        expected = [(50.0, 60001.0), (1.0, 60002.0)]
+        assert tl["2025abc"].science_score_history == expected
+
+
 class Test__ResetUpdatedMethod:
     def test__reset(self, tl: TargetLookup):
         # Arrange

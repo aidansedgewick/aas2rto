@@ -425,13 +425,21 @@ class TargetSelector:
         perf_times["qm_tasks"] = time.perf_counter() - t1
 
         # ================== Merge + sort duplicated targets ================= #
+        consolidate_survivor = self.selector_config["consolidate_survivor"]
+        consolidate_merge_histories = self.selector_config[
+            "consolidate_merge_histories"
+        ]
         self.target_lookup.consolidate_targets(
             seplimit=seplimit,
-            survivor=self.selector_config["consolidate_survivor"],
-            merge_histories=self.selector_config["consolidate_merge_histories"],
+            survivor=consolidate_survivor,
+            merge_histories=consolidate_merge_histories,
         )
-        self.target_lookup.update_target_id_mappings()
-        self.target_lookup.update_to_preferred_target_id()
+        self.target_lookup.update_target_id_mappings(
+            survivor=consolidate_survivor, merge_histories=consolidate_merge_histories
+        )
+        self.target_lookup.update_to_preferred_target_id(
+            survivor=consolidate_survivor, merge_histories=consolidate_merge_histories
+        )
 
         # ================= Prep before modeling and scoring ================= #
         t1 = time.perf_counter()
