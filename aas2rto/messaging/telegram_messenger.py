@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import html
 import time
 
@@ -20,7 +19,7 @@ from aas2rto.messaging.registry import messenger_registry
 from aas2rto.messaging.result import MessengerResult
 from aas2rto.utils.common import chunk_list, format_link_as_html
 from aas2rto.utils.config import (
-    check_unexpected_config_keys,
+    merge_config,
     replace_deprecated_config_keys,
 )
 
@@ -58,14 +57,19 @@ class TelegramMessenger(BaseMessenger):
     }
 
     def __init__(self, telegram_config: dict):
-        self.telegram_config = replace_deprecated_config_keys(
-            telegram_config, self.deprecated_config_keys, name="messaging.telegram"
+        telegram_config = replace_deprecated_config_keys(
+            telegram_config or {},
+            self.deprecated_config_keys,
+            name="messaging.telegram",
         )
-        check_unexpected_config_keys(
-            self.telegram_config,
-            self.expected_kwargs,
-            name="telegram_config",
+        self.config = merge_config(
+            self.default_config,
+            telegram_config,
+            name="messaging.telegram",
+            required=self.required_config_parameters,
+            missing_exc_class=MissingKeysError,
         )
+        self.telegram_config = self.config  # Old name, kept for compatibility.
 
         if telegram is None:
             msg = (
@@ -75,17 +79,10 @@ class TelegramMessenger(BaseMessenger):
             logger.error(msg)
             raise ModuleNotFoundError(msg)
 
-        self.token = self.telegram_config.get("token", None)
-        if self.token is None:
-            msg = "telegram config missing required key \033[31;1mtoken\033[0m"
-            logger.error(msg)
-            raise MissingKeysError(msg)
-
-        config = copy.deepcopy(self.default_config)  # Not shared between instances
-        config.update(self.telegram_config)
-        users = config["users"]
-        admins = config["admins"]
-        users_file = config["users_file"]
+        self.token = self.config["token"]
+        users = self.config["users"]
+        admins = self.config["admins"]
+        users_file = self.config["users_file"]
 
         if isinstance(users, int):
             users = [users]

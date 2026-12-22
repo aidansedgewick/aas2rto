@@ -14,7 +14,7 @@ from aas2rto.observatory.ephem_info import EphemInfo
 from aas2rto.path_manager import PathManager
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.common import get_observatory_name
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -32,9 +32,7 @@ class ObservatoryManager:
         self, config: dict, target_lookup: TargetLookup, path_manager: PathManager
     ):
 
-        self.config = self.default_config.copy()
-        self.config.update(config)
-        check_unexpected_config_keys(self.config, self.default_config, "obs_manager")
+        self.config = merge_config(self.default_config, config, name="obs_manager")
         self.sites_config = self.config["sites"]
         self._apply_units_to_config()
 

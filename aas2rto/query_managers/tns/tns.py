@@ -30,7 +30,6 @@ class TNSQueryManager(BaseQueryManager):
     name = "tns"
 
     default_config = {
-        "credentials": None,
         "query_sleep_time": 3.0,
         "delta_lookback": 14,
         "stale_file_age": 60.0,
@@ -67,13 +66,7 @@ class TNSQueryManager(BaseQueryManager):
         self.config["sep_limit"] = self.config["sep_limit"] * u.arcsec
 
     def process_credentials(self):
-        credential_config = self.config.get("credentials", None)
-        if credential_config is None:
-            raise TNSCredentialError(
-                "You must provide a dict 'credentials':"
-                " {}'uid': <your user_id> and 'user': <your username>"
-            )
-
+        credential_config = self.config["credentials"]  # Required: never None.
         check_missing_config_keys(
             credential_config,
             self.required_credential_keys,

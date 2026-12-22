@@ -131,6 +131,30 @@ class Test__InitStaticPages:
         assert (sp_mgr.web_base_path / "lists").exists()
         assert (sp_mgr.web_base_path / "target").exists()
 
+    def test__none_config_gives_defaults(
+        self, prepared_outputs_mgr: OutputsManager, path_mgr: PathManager
+    ):
+        # Arrange
+        config = None
+
+        # Act
+        sp_mgr = StaticPagesManager(config, prepared_outputs_mgr, path_mgr)
+
+        # Assert
+        assert sp_mgr.config == StaticPagesManager.default_config
+
+    def test__user_config_not_modified(
+        self, prepared_outputs_mgr: OutputsManager, path_mgr: PathManager
+    ):
+        # Arrange
+        config = {"publishers": {"git": {"key": "test", "use": False}}}
+
+        # Act
+        StaticPagesManager(config, prepared_outputs_mgr, path_mgr)
+
+        # Assert
+        assert config == {"publishers": {"git": {"key": "test", "use": False}}}
+
     def test__with_config(
         self,
         static_pages_config: dict,

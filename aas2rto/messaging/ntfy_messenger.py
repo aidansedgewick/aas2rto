@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 from email.header import Header
 from logging import getLogger
 from pathlib import Path
@@ -11,7 +10,7 @@ from aas2rto.exc import ConfigError, MissingRequiredConfigKeyError
 from aas2rto.messaging.base import BaseMessenger, normalise_to_list
 from aas2rto.messaging.registry import messenger_registry
 from aas2rto.messaging.result import MessengerResult
-from aas2rto.utils.config import check_missing_config_keys, check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 
 logger = getLogger("ntfy_messenger")
 
@@ -91,19 +90,13 @@ class NtfyMessenger(BaseMessenger):
     }
 
     def __init__(self, ntfy_config: dict):
-        check_missing_config_keys(
+        self.config = merge_config(
+            self.default_config,
             ntfy_config,
-            self.required_config_parameters,
             name="messaging.ntfy",
-            raise_exc=True,
-            exc_class=MissingRequiredConfigKeyError,
+            required=self.required_config_parameters,
+            missing_exc_class=MissingRequiredConfigKeyError,
         )
-        check_unexpected_config_keys(
-            ntfy_config, self.expected_kwargs, name="messaging.ntfy"
-        )
-
-        self.config = copy.deepcopy(self.default_config)  # Not shared between instances
-        self.config.update(ntfy_config)
 
         priority = self.config["priority"]
         if priority not in VALID_PRIORITIES:

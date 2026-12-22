@@ -1,3 +1,4 @@
+import copy
 import pytest
 import threading
 from pathlib import Path
@@ -120,6 +121,33 @@ class Test__InitPrimaryQM:
         pqm = PrimaryQueryManager(config, tlookup, path_mgr)
         # Assert
         assert set(pqm.query_managers.keys()) == set()
+
+    def test__user_config_not_modified(
+        self, atlas_config: dict, tlookup: TargetLookup, path_mgr: PathManager
+    ):
+        # Arrange
+        atlas_config["use"] = False
+        config = {"primary": {"max_workers": 2}, "atlas": atlas_config}
+        config_before = copy.deepcopy(config)
+
+        # Act
+        PrimaryQueryManager(config, tlookup, path_mgr)
+
+        # Assert
+        assert config == config_before
+
+    def test__empty_primary_section(
+        self, tlookup: TargetLookup, path_mgr: PathManager
+    ):
+        # Arrange
+        config = {"primary": None}  # 'primary:' with no value in YAML
+
+        # Act
+        pqm = PrimaryQueryManager(config, tlookup, path_mgr)
+
+        # Assert
+        assert pqm.primary_config == PrimaryQueryManager.default_primary_config
+        assert pqm.qm_configs == {}
 
     def test__unknown_qm_raises(self, tlookup: TargetLookup, path_mgr: PathManager):
         # Arrange

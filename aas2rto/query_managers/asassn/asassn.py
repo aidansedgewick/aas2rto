@@ -92,7 +92,6 @@ class AsasSnQueryManager(LightcurveQueryManager):
     # the current value under limits.fixed_part_charge.
     default_fixed_part_charge = 450
     default_config = {
-        "credentials": None,
         "method": "subtraction",
         "aperture_px": None,
         "lightcurve_query_lookback": 30.0,
@@ -145,7 +144,7 @@ class AsasSnQueryManager(LightcurveQueryManager):
         self.fixed_part_charge = self.default_fixed_part_charge
 
     def build_client_from_credentials(self) -> AsasSnClient:
-        credentials = self.config.get("credentials", None)
+        credentials = self.config["credentials"]  # Required: never None.
         bad_credential_msg = (
             "ASAS-SN config must contain dict 'credentials' with key 'api_token' "
             "(your Sky Patrol API token). eg.\n    credentials: {api_token: abc123}"

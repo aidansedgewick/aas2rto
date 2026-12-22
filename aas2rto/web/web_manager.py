@@ -4,7 +4,7 @@ from typing import Protocol
 from aas2rto.outputs.outputs_manager import OutputsManager
 from aas2rto.path_manager import PathManager
 from aas2rto.web.static_pages_manager import StaticPagesManager
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import check_unexpected_config_keys, split_use_flag
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -35,8 +35,8 @@ class WebManager:
         check_unexpected_config_keys(
             self.config, WEB_MANAGER_CLS_LOOKUP, name="web", raise_exc=True
         )
-        for manager_name, manager_config in self.config.items():
-            use = manager_config.pop("use", True)
+        for manager_name, user_manager_config in self.config.items():
+            use, manager_config = split_use_flag(user_manager_config)
             if not use:
                 logger.info(f"{manager_name} has use={use} (False - like) - skip init!")
 

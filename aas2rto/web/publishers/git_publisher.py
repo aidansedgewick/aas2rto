@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import os
 import shlex
 import subprocess
@@ -11,7 +10,7 @@ from pathlib import Path
 
 from astropy.time import Time
 
-from aas2rto.utils.config import check_unexpected_config_keys, check_missing_config_keys
+from aas2rto.utils.config import check_missing_config_keys, merge_config
 from aas2rto.web.publishers.base import BasePublisher
 from aas2rto.web.publishers.registry import publisher_registry
 from aas2rto.web.publishers.result import PublisherResult
@@ -24,42 +23,60 @@ class GitPublisher(BasePublisher):
 
     name = "git"
 
-    default_deploy_key_path = "~/.ssh/aas2rto_deploy_key"
-
     default_config = {
         "publish_interval": 1800.0,
         "branch": "main",
-        "deploy_key_path": default_deploy_key_path,
         "use_remote": True,
+        "remote_url": None,  # Required if use_remote.
+        "remote_name": None,  # Required if use_remote.
+        "deploy_key_path": None,  # Required if use_remote: one key per repo.
     }
-    required_config_parameters = (
-        "user_email",  # Still required with use_remote: False - commits need it.
+    required_config_parameters = ("user_email",)  # Commits need it, even if local.
+    remote_config_parameters = (  # Not needed if local.
         "remote_url",
         "remote_name",
+        "deploy_key_path",
     )
-    remote_config_parameters = ("remote_url", "remote_name")  # Not needed if local.
     expected_config_parameters = (*required_config_parameters, *default_config.keys())
     config_comments = {
         "user_email": "Email for the commits",
-        "remote_url": "Repo to push to, eg. 'git@github.com:<user>/<repo>.git'",
-        "remote_name": "Name for the remote, eg. 'origin'",
+        "remote_url": (
+            "Required if use_remote. Repo to push to, "
+            "eg. 'git@github.com:<user>/<repo>.git'"
+        ),
+        "remote_name": "Required if use_remote. Name for the remote, eg. 'origin'",
         "publish_interval": "Min time between publishes (commits) [s]",
         "branch": "Branch to commit on, and force-push to (its history is replaced)",
-        "deploy_key_path": "Private key with write access to the repo",
+        "deploy_key_path": (
+            "Required if use_remote. Private key with write access to the repo, "
+            "eg. '~/.ssh/<repo>_deploy_key'"
+        ),
         "use_remote": "Push to remote. If False: commit only, remote params not needed",
     }
 
     def __init__(self, config: dict, web_base_path: Path):
 
-        self.config = copy.deepcopy(self.default_config)
-        self.config.update(config)
+        self.config = merge_config(
+            self.default_config,
+            config,
+            name="web.static_pages.publishers.git",
+            raise_exc=True,
+            required=self.required_config_parameters,
+        )
         self.use_remote = self.config["use_remote"]
+        if self.use_remote:
+            given = [key for key, value in self.config.items() if value is not None]
+            check_missing_config_keys(
+                given,
+                self.remote_config_parameters,
+                name="web.static_pages.publishers.git",
+                raise_exc=True,
+            )
 
         # Some checks on deploy key
-        deploy_key_path = self.config.get("deploy_key_path", None)
-        if deploy_key_path is None:
-            deploy_key_path = self.default_deploy_key_path
-        self.config["deploy_key_path"] = Path(deploy_key_path).expanduser()
+        deploy_key_path = self.config["deploy_key_path"]
+        if deploy_key_path is not None:
+            self.config["deploy_key_path"] = Path(deploy_key_path).expanduser()
         if self.use_remote and not self.config["deploy_key_path"].exists():
             msg = (
                 f"No deploy key found at {deploy_key_path}.\n"
@@ -69,26 +86,6 @@ class GitPublisher(BasePublisher):
                 f"on your GitHub repo's Settings -> Deploy keys."
             )
             raise FileNotFoundError(msg)
-
-        check_unexpected_config_keys(
-            self.config,
-            self.expected_config_parameters,
-            name="web.static_pages.publishers.git",
-            raise_exc=True,
-        )
-        required_config_parameters = self.required_config_parameters
-        if not self.use_remote:
-            required_config_parameters = tuple(
-                key
-                for key in required_config_parameters
-                if key not in self.remote_config_parameters
-            )
-        check_missing_config_keys(
-            self.config,
-            required_config_parameters,
-            name="web.static_pages.publishers.git",
-            raise_exc=True,
-        )
 
         self.web_base_path = web_base_path
         self.git_repo_status = None  # Mainly for testing

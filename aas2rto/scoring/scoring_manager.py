@@ -13,7 +13,7 @@ from aas2rto.path_manager import PathManager
 from aas2rto.scoring.default_obs_scoring import DefaultObservatoryScoring
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -135,10 +135,8 @@ class ScoringManager:
         path_manager: PathManager,
         observatory_manager: ObservatoryManager,
     ):
-        self.config = self.default_scoring_config.copy()
-        self.config.update(config)
-        check_unexpected_config_keys(
-            self.config, self.default_scoring_config, name="scoring_manager"
+        self.config = merge_config(
+            self.default_scoring_config, config, name="scoring_manager"
         )
 
         self.target_lookup = target_lookup

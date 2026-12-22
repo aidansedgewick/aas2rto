@@ -12,7 +12,12 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
-from aas2rto.exc import ConfigError, ConfigWarning, UnknownTargetWarning
+from aas2rto.exc import (
+    ConfigError,
+    ConfigWarning,
+    MissingKeysError,
+    UnknownTargetWarning,
+)
 from aas2rto.query_managers.asassn.asassn import (
     AsasSnCredentialError,
     AsasSnQueryManager,
@@ -121,7 +126,7 @@ class Test__Init:
         self, asassn_target_lookup: TargetLookup, tmp_path: Path
     ):
         # Act
-        with pytest.raises(AsasSnCredentialError):
+        with pytest.raises(MissingKeysError):
             AsasSnQueryManager({}, asassn_target_lookup, tmp_path)
 
     def test__missing_api_token_raises(

@@ -9,6 +9,8 @@ from aas2rto.query_managers.registry import (
     AlreadyRegisteredError,
     MalformedQueryManagerError,
     NotAQueryManagerError,
+    RegistrationError,
+    ReservedQueryManagerNameError,
 )  # Separate import of Exc's
 
 
@@ -104,3 +106,26 @@ class Test__RegisteringNew:
         # Assert
         with pytest.raises(MalformedQueryManagerError):
             mock_registry._register_query_manager(NoNameQM)
+
+    def test__reserved_name_raises(self, mock_registry: QueryManagerRegistry):
+        # Arrange
+        class PrimaryNamedQM(MockQM):
+            name = "primary"
+
+        # Act
+        with pytest.raises(ReservedQueryManagerNameError):
+            mock_registry._register_query_manager(PrimaryNamedQM)
+
+        # Assert
+        assert "primary" not in mock_registry
+
+    def test__reserved_name_is_registration_error(
+        self, mock_registry: QueryManagerRegistry
+    ):
+        # Arrange
+        class PrimaryNamedQM(MockQM):
+            name = "primary"
+
+        # Act
+        with pytest.raises(RegistrationError):
+            mock_registry._register_query_manager(PrimaryNamedQM)

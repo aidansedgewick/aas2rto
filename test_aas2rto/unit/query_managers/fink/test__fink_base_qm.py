@@ -549,6 +549,18 @@ class Test__KafkaConfig:
         assert isinstance(qm.kafka_config["topics"], list)
         assert set(qm.kafka_config["topics"]) == set(["cool_sne"])
 
+    def test__str_topic_user_config_not_modified(
+        self, fink_config: dict, tlookup: TargetLookup, tmp_path: Path
+    ):
+        # Arrange
+        fink_config["kafka"]["topics"] = "cool_sne"
+
+        # Act
+        FinkExampleQM(fink_config, tlookup, parent_path=tmp_path)
+
+        # Assert
+        assert fink_config["kafka"]["topics"] == "cool_sne"
+
     def test__no_kafka_skip_alerts(
         self, fink_config: dict, tlookup: TargetLookup, tmp_path: Path
     ):

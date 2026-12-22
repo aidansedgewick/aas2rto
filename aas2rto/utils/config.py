@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import copy
 import difflib
 import warnings
+from collections.abc import Mapping
 from logging import getLogger
 from typing import Iterable
 
@@ -168,4 +170,78 @@ def replace_deprecated_config_keys(
         logger.warning(msg)
         warnings.warn(DeprecatedConfigKeyWarning(msg), stacklevel=2)
         config[new_key] = config.pop(old_key)
+    return config
+
+
+def split_use_flag(config: Mapping | None) -> tuple[bool, dict]:
+    """Return (use, other_config): the 'use' value, and a new dict of the other keys.
+
+    Does not modify config. 'use' defaults to True. None (a YAML key with no
+    value) is treated as {}.
+
+    Parameters
+    ----------
+    config : Mapping or None
+        eg. one messenger's or publisher's config section.
+    """
+    other_config = dict(config or {})
+    use = other_config.pop("use", True)
+    return use, other_config
+
+
+def merge_config(
+    default: Mapping,
+    user: Mapping | None,
+    name: str = None,
+    warn: bool = True,
+    raise_exc: bool = False,
+    exc_class: type[ConfigError] = UnexpectedKeysError,
+    required: Iterable = (),
+    missing_exc_class: type[ConfigError] = MissingKeysError,
+) -> dict:
+    """Return a new dict: a deep copy of default, updated with a deep copy of user.
+
+    The merge is one level deep, like dict.update: a value in user replaces the
+    default for that key entirely, also when both values are dicts.
+    Neither default nor user is modified, and the result shares no mutable
+    values with either.
+    Keys in user that are not in default or required are reported by
+    check_unexpected_config_keys. Required keys missing from user, or given as
+    None (eg. left empty in YAML), always raise missing_exc_class.
+
+    Parameters
+    ----------
+    default : Mapping
+        eg. a class's default_config. May be a MappingProxyType.
+    user : Mapping or None
+        the user's config section. None (a YAML key with no value) is treated as {}.
+    name : str, optional
+        where config is, eg. 'query_managers.atlas'. Used in messages.
+    warn, raise_exc, exc_class
+        passed to check_unexpected_config_keys.
+    required : Iterable, optional
+        keys with no default, that user must give (not as None).
+    missing_exc_class : type[ConfigError]
+        raised for missing required keys.
+    """
+    if user is None:
+        user = {}
+    if not isinstance(user, Mapping):
+        location = f" '{name}'" if name is not None else ""
+        msg = f"config{location} should be a mapping, not '{type(user).__name__}'"
+        logger.error(msg)
+        raise ConfigError(msg)
+
+    default = dict(default)  # deepcopy can't copy a MappingProxyType
+    user = dict(user)
+    expected = [*default, *required]
+    check_unexpected_config_keys(
+        user, expected, name=name, warn=warn, raise_exc=raise_exc, exc_class=exc_class
+    )
+    given = [key for key, value in user.items() if value is not None]
+    check_missing_config_keys(
+        given, required, name=name, raise_exc=True, exc_class=missing_exc_class
+    )
+    config = copy.deepcopy(default)
+    config.update(copy.deepcopy(user))
     return config

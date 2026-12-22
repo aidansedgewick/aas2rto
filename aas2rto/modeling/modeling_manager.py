@@ -12,7 +12,7 @@ from astropy.time import Time
 from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
-from aas2rto.utils.config import check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -50,11 +50,9 @@ class ModelingManager:
         target_lookup: TargetLookup,
         path_manager: PathManager,
     ):
-        self.config = self.default_config.copy()
-        self.config.update(modeling_config)
-        check_unexpected_config_keys(
-            self.config,
-            expected=self.default_config.keys(),
+        self.config = merge_config(
+            self.default_config,
+            modeling_config,
             name="modeling_manager",
             raise_exc=True,
         )

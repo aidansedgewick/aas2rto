@@ -15,7 +15,7 @@ from aas2rto.messaging.base import BaseMessenger, normalise_to_list
 from aas2rto.messaging.registry import messenger_registry
 from aas2rto.messaging.result import MessengerResult
 from aas2rto.utils.common import format_link_as_markdown
-from aas2rto.utils.config import check_missing_config_keys, check_unexpected_config_keys
+from aas2rto.utils.config import merge_config
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -33,10 +33,14 @@ class SlackMessenger(BaseMessenger):
     }
 
     def __init__(self, slack_config: dict):
-        self.slack_config = slack_config
-        check_unexpected_config_keys(
-            self.slack_config, self.expected_kwargs, name="slack_config"
+        self.config = merge_config(
+            self.default_config,
+            slack_config,
+            name="messaging.slack",
+            required=self.required_config_parameters,
+            missing_exc_class=MissingRequiredConfigKeyError,
         )
+        self.slack_config = self.config  # Old name, kept for compatibility.
 
         self.client = None  # stays as None if can't init.
         if slack_sdk is None:
@@ -44,22 +48,8 @@ class SlackMessenger(BaseMessenger):
             logger.error(msg)
             raise ModuleNotFoundError(msg)
 
-        missing_config_keys = check_missing_config_keys(
-            self.slack_config,
-            self.required_config_parameters,
-            name="slack_config",
-            warn=False,
-        )
-        if missing_config_keys:
-            msg = (
-                "SlackMessenger config requires: "
-                f"\033[0m{self.required_config_parameters}\033[0m"
-                f"\n    Missing keys \033[031;1m{missing_config_keys}\033[0m"
-            )
-            raise MissingRequiredConfigKeyError(msg)
-
-        self.token = self.slack_config.get("token", None)
-        self.channel_id = self.slack_config.get("channel_id", None)
+        self.token = self.config["token"]
+        self.channel_id = self.config["channel_id"]
 
         try:
             self.client = WebClient(token=self.token)

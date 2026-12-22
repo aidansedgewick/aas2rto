@@ -9,7 +9,7 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
-from aas2rto.exc import UnknownTargetWarning
+from aas2rto.exc import MissingKeysError, UnknownTargetWarning
 from aas2rto.lightcurve_compilers import prepare_atlas_data
 from aas2rto.query_managers.atlas.atlas import (
     AtlasCredentialError,
@@ -127,7 +127,7 @@ class Test__InitAtlasQM:
         config = {}  # Missing 'credentials' kw
 
         # Act
-        with pytest.raises(AtlasCredentialError):
+        with pytest.raises(MissingKeysError):
             qm = AtlasQueryManager(config, tlookup, tmp_path)
 
     def test__bad_credentials_raises(

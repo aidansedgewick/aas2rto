@@ -15,6 +15,14 @@ class MalformedQueryManagerError(RegistrationError):
     pass
 
 
+class ReservedQueryManagerNameError(RegistrationError):
+    pass
+
+
+# Config keys under 'query_managers' that are not QMs.
+RESERVED_QUERY_MANAGER_NAMES = ("primary",)  # Configures PrimaryQueryManager.
+
+
 class QueryManagerRegistry:
 
     ### Choose not to have mutable _registry = {} class attr and classmethod.
@@ -50,8 +58,17 @@ class QueryManagerRegistry:
                 f"'{cls_name}' has unimplemented abstract methods/properties:\n{abcs}"
             )
 
-        # Has something different already been registered with this name?
+        # Is the name free for QMs to use?
         qm_name = qm_class.name
+        if qm_name in RESERVED_QUERY_MANAGER_NAMES:
+            msg = (
+                f"'{qm_class.__name__}' can't be registered as '{qm_name}': "
+                f"reserved for query_managers config. "
+                f"Reserved names: {', '.join(RESERVED_QUERY_MANAGER_NAMES)}"
+            )
+            raise ReservedQueryManagerNameError(msg)
+
+        # Has something different already been registered with this name?
         existing = self._registry.get(qm_name)
         if existing is not None and existing is not qm_class:
             msg = (

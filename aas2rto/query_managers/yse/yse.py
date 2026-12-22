@@ -10,7 +10,7 @@ from astropy.time import Time
 from aas2rto.query_managers.registry import qm_registry
 from aas2rto.query_managers.base import LightcurveQueryManager
 from aas2rto.query_managers.result import QueryManagerResult
-from aas2rto.query_managers.yse.yse_client import YSEClient, YSEClientError
+from aas2rto.query_managers.yse.yse_client import YSEClient
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.config import check_missing_config_keys, check_unexpected_config_keys
@@ -78,7 +78,6 @@ class YSEQueryManager(LightcurveQueryManager):
     can_run_concurrently = True
 
     default_config = {
-        "credentials": None,
         "explorer_queries": None,
         "explorer_query_interval": 1.0,
         "lightcurve_update_interval": 1.0,
@@ -125,12 +124,7 @@ class YSEQueryManager(LightcurveQueryManager):
         self.check_query_configs()
 
     def initialize_yse_client(self):
-        credentials = self.config.get("credentials", None)
-        if credentials is None:
-            raise YSEClientError(
-                "query_managers.yse: must provide dict\n"
-                "    credentials: {username: <>, password: <>}"  # NOT an f-string
-            )
+        credentials = self.config["credentials"]  # Required: never None.
         name = "query_managers.yse.credentials"
         check_unexpected_config_keys(
             credentials, self.required_credential_keys, name=name, raise_exc=True

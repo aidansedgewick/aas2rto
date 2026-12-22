@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 import pytest
@@ -168,6 +169,19 @@ class Test__MsgMgrInit:
         # Assert
         assert "telegram" not in mgr.messengers
         assert "slack" not in mgr.messengers
+
+    def test__user_config_not_modified(
+        self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
+    ):
+        # Arrange
+        msg_mgr_config["slack"]["use"] = False
+        config_before = copy.deepcopy(msg_mgr_config)
+
+        # Act
+        MessagingManager(msg_mgr_config, tlookup, path_mgr)
+
+        # Assert
+        assert msg_mgr_config == config_before
 
     def test__unknown_mgr_raises(
         self, msg_mgr_config: dict, tlookup: TargetLookup, path_mgr: PathManager
