@@ -363,7 +363,7 @@ class SupernovaPeakScore:
             
         target.flags["likely_cv"] = ""
         target.flags["CV_pen"] = ""
-        target.flags["peak_dt"] = "<n/a>"
+        target.flags["peak_dt"] = "n/a"
         if model is not None:
             sncosmo_model = copy.deepcopy(model)
             # Use a COPY so we can update the parameters to median of samples, etc.

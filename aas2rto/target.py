@@ -379,12 +379,14 @@ class Target:
         self,
         header_formatter: Callable = None,
         link_formatter: Callable = None,
+        text_formatter: Callable = None,
         t_ref: Time = None,
     ):
         """The same as target.get_info_lines(), just joined with newline `\\n`"""
         info_lines = self.get_info_lines(
             header_formatter=header_formatter,
             link_formatter=link_formatter,
+            text_formatter=text_formatter,
             t_ref=t_ref,
         )
         return "\n".join(info_lines)
@@ -393,19 +395,29 @@ class Target:
         self,
         header_formatter: Callable = None,
         link_formatter: Callable = None,
+        text_formatter: Callable = None,
         t_ref: Time = None,
     ):
+        """
+        text_formatter is applied to text which is not a link or a header, eg. to
+        escape it for HTML. Links are left to link_formatter.
+        """
         t_ref = t_ref or Time.now()
         t_ref_str = t_ref.strftime("%Y-%m-%d %H:%M")
 
         header_formatter = header_formatter or no_format
+        text_formatter = text_formatter or no_format
 
-        info_lines = [f"Target {self.target_id} at {t_ref_str}"]
+        info_lines = [text_formatter(f"Target {self.target_id} at {t_ref_str}")]
 
-        target_id_lines = self.get_target_id_info_lines(link_formatter=link_formatter)
+        target_id_lines = self.get_target_id_info_lines(
+            link_formatter=link_formatter, text_formatter=text_formatter
+        )
         coordinate_lines = self.get_coordinate_info_lines()
-        flag_lines = self.get_flag_lines()
-        photometry_lines = self.get_photometry_info_lines()
+        flag_lines = [text_formatter(line) for line in self.get_flag_lines()]
+        photometry_lines = [
+            text_formatter(line) for line in self.get_photometry_info_lines()
+        ]
 
         info_lines.append(header_formatter("Aliases and brokers:"))
         info_lines.extend(target_id_lines)
@@ -417,10 +429,13 @@ class Target:
         info_lines.extend(photometry_lines)
         return info_lines
 
-    def get_target_id_info_lines(self, link_formatter: Callable = None):
+    def get_target_id_info_lines(
+        self, link_formatter: Callable = None, text_formatter: Callable = None
+    ):
         info_lines = []
 
         link_formatter = link_formatter or no_format
+        text_formatter = text_formatter or no_format
 
         source_links = {}
         lsst_id = self.alt_ids.get("broker_lsst", None)
@@ -467,7 +482,7 @@ class Target:
         info_lines.append("alt names")
         for name, source_list in alt_rev.items():
             l = f"    {name} (" + ",".join(source_list) + ")"
-            info_lines.append(l)
+            info_lines.append(text_formatter(l))
 
         return info_lines
 

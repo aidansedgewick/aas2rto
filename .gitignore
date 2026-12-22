@@ -8,6 +8,7 @@ safe/
 *.csv
 *.fits
 *_aidan.yaml
+!test_aas2rto/**/data/*.csv
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

@@ -416,6 +416,13 @@ class Test__TelegramBaseMessenger:
         # Assert
         assert link == "<a href='https://example.com/T00'>T00</a>"
 
+    def test__format_text_escapes_html(self, telegram_msgr: TelegramMessenger):
+        # Act
+        text = telegram_msgr.format_text("peak dt: <n/a> & mag > 18")
+
+        # Assert
+        assert text == "peak dt: &lt;n/a&gt; &amp; mag &gt; 18"
+
 
 class Test__SendMessages:
     def test__all_users_sent(self, telegram_msgr: TelegramMessenger):
@@ -511,6 +518,59 @@ class Test__SendAdminMessages:
         assert result.success
         assert result.sent
         assert recipients == [901]
+
+    def test__sent_as_plain_text(self, telegram_msgr: TelegramMessenger):
+        # Arrange
+        text = "atlas: <class 'ValueError'>"
+
+        # Act
+        sent, exceptions = telegram_msgr.message_users(
+            users="admins", texts=text, parse_mode=None
+        )
+
+        # Assert
+        assert sent[0]["parse_mode"] is None
+        assert sent[0]["text"] == text  # Not escaped
+
+    def test__send_admin_messages_uses_plain_text(
+        self, telegram_msgr: TelegramMessenger, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        parse_modes = []
+
+        def record_parse_mode(user, parse_mode="HTML", **kwargs):
+            parse_modes.append(parse_mode)
+            return []
+
+        monkeypatch.setattr(telegram_msgr, "send_to_user", record_parse_mode)
+
+        # Act
+        telegram_msgr.send_admin_messages(texts="crash")
+        telegram_msgr.send_messages(texts="a message")
+
+        # Assert
+        assert parse_modes == [None, "HTML", "HTML", "HTML"]  # 1 admin, 3 users
+
+    def test__error_report_is_plain_text(
+        self, telegram_msgr: TelegramMessenger, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Arrange
+        error_reports = []
+
+        def fail_unless_plain(user, parse_mode="HTML", **kwargs):
+            if parse_mode is not None:
+                raise ValueError("unsupported start tag")
+            error_reports.append(user)
+            return []
+
+        monkeypatch.setattr(telegram_msgr, "send_to_user", fail_unless_plain)
+
+        # Act
+        with pytest.warns(UserWarning):
+            telegram_msgr.message_users(texts="<n/a>")
+
+        # Assert
+        assert error_reports == [901]
 
     def test__no_admins(self, telegram_config: dict):
         # Arrange

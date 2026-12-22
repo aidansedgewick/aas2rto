@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import time
 
 # import requests
@@ -137,6 +138,10 @@ class TelegramMessenger(BaseMessenger):
     def format_link(self, link: str, text: str = "", prefix: str = "https://") -> str:
         return format_link_as_html(link, text=text, prefix=prefix)
 
+    def format_text(self, text: str) -> str:
+        # Telegram refuses the whole message if it finds an unknown tag, eg. '<n/a>'
+        return html.escape(text, quote=False)
+
     def send_messages(
         self,
         texts: str | list[str] = None,
@@ -146,7 +151,9 @@ class TelegramMessenger(BaseMessenger):
         return self.build_messenger_result(sent_messages, exceptions)
 
     def send_admin_messages(self, texts: str | list[str] = None) -> MessengerResult:
-        sent_messages, exceptions = self.message_users(users="admins", texts=texts)
+        sent_messages, exceptions = self.message_users(
+            users="admins", texts=texts, parse_mode=None
+        )  # Plain text: tracebacks etc. contain eg. "<class 'ValueError'>"
         return self.build_messenger_result(sent_messages, exceptions)
 
     def build_messenger_result(
@@ -205,6 +212,7 @@ class TelegramMessenger(BaseMessenger):
         texts: list[str] = None,
         img_paths: list[Path] = None,
         caption=None,
+        parse_mode: str | None = "HTML",
     ) -> list:
         texts = texts or []
         if isinstance(texts, str):
@@ -232,7 +240,7 @@ class TelegramMessenger(BaseMessenger):
                         chat_id=user,
                         text=text,
                         disable_web_page_preview=True,
-                        parse_mode="HTML",
+                        parse_mode=parse_mode,
                     )
                 )
                 sent_messages.append(sent)
@@ -262,7 +270,7 @@ class TelegramMessenger(BaseMessenger):
                         bot.send_media_group(
                             chat_id=user,
                             media=media_list,
-                            parse_mode="HTML",
+                            parse_mode=parse_mode,
                         )
                     )
                     sent_messages.append(sent)
@@ -280,7 +288,7 @@ class TelegramMessenger(BaseMessenger):
                                 chat_id=user,
                                 photo=img,
                                 caption=caption,
-                                parse_mode="HTML",
+                                parse_mode=parse_mode,
                             )
                         )
                         sent_messages.append(sent)
@@ -294,6 +302,7 @@ class TelegramMessenger(BaseMessenger):
         texts: list[str] = None,
         img_paths: list[Path] = None,
         caption: str = None,
+        parse_mode: str | None = "HTML",
     ) -> tuple[list, list]:
         if isinstance(users, int):
             users = [users]
@@ -328,7 +337,11 @@ class TelegramMessenger(BaseMessenger):
         for user, user_label in users.items():
             try:
                 sent = self.send_to_user(
-                    user, texts=texts, img_paths=img_paths_to_send, caption=caption
+                    user,
+                    texts=texts,
+                    img_paths=img_paths_to_send,
+                    caption=caption,
+                    parse_mode=parse_mode,
                 )
                 sent_messages.extend(sent)
             except telegram.error.TimedOut as e:
@@ -346,7 +359,7 @@ class TelegramMessenger(BaseMessenger):
             err_msg = "During message_users:\n\n" + execption_str
             for admin, user_label in self.admins.items():
                 try:
-                    self.send_to_user(admin, texts=err_msg)
+                    self.send_to_user(admin, texts=err_msg, parse_mode=None)
                 except Exception as e:
                     tr = traceback.format_exc()
                     logger.warning(
