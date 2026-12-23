@@ -372,6 +372,89 @@ class Test__RenameCollisions:
         assert tl["2025abc"].science_score_history == expected
 
 
+class Test__RebuildIdMapping:
+    def test__removed_alt_id_dropped(self, tl: TargetLookup):
+        # Arrange
+        assert tl.id_mapping["target_A"] == "T00"
+        tl["T00"].alt_ids.pop("src02")
+
+        # Act
+        tl.update_target_id_mappings()
+
+        # Assert
+        assert "target_A" not in tl.id_mapping
+        assert "target_A" not in tl
+        assert tl.id_mapping["T00"] == "T00"
+
+    def test__removed_target_id_dropped_after_rename(self, tl: TargetLookup):
+        # Arrange
+        tl["T00"].alt_ids = {"src02": "target_A"}  # T00 no longer an alt_id
+        tl["T00"].target_id = "T00_mod"
+
+        # Act
+        tl.update_target_id_mappings()
+
+        # Assert
+        assert "T00" not in tl.id_mapping
+        assert tl.get("T00") is None
+        assert tl["target_A"].target_id == "T00_mod"
+
+    def test__own_id_wins_over_other_alt_id(
+        self, tl: TargetLookup, other_target: Target
+    ):
+        # Arrange
+        other_target.alt_ids = {"src03": "T01", "src04": "T00"}  # claims "T00"
+        tl.lookup["T01"] = other_target  # bypass add_target's duplicate check
+
+        # Act
+        tl.rebuild_id_mapping()
+
+        # Assert
+        assert tl.id_mapping["T00"] == "T00"
+        assert tl["T00"].target_id == "T00"
+        assert tl.id_mapping["T01"] == "T01"
+
+    def test__same_dict_object_kept(self, tl: TargetLookup):
+        # Arrange
+        id_mapping = tl.id_mapping
+
+        # Act
+        tl.rebuild_id_mapping()
+
+        # Assert
+        assert tl.id_mapping is id_mapping
+
+
+class Test__DanglingIds:
+    @pytest.fixture
+    def dangling_tl(self, tl: TargetLookup):
+        tl.id_mapping["ghost"] = "missing_target"  # points at no lookup key
+        return tl
+
+    def test__get_returns_default(self, dangling_tl: TargetLookup):
+        assert dangling_tl.get("ghost") is None
+        assert dangling_tl.get("ghost", "default") == "default"
+
+    def test__getitem_raises_key_error(self, dangling_tl: TargetLookup):
+        with pytest.raises(KeyError):
+            dangling_tl["ghost"]
+
+    def test__not_contained(self, dangling_tl: TargetLookup):
+        assert "ghost" not in dangling_tl
+
+    def test__pop_returns_default(self, dangling_tl: TargetLookup):
+        assert dangling_tl.pop("ghost") is None
+        assert dangling_tl.pop("ghost", "default") == "default"
+        assert set(dangling_tl.keys()) == set(["T00"])
+
+    def test__dropped_on_update(self, dangling_tl: TargetLookup):
+        # Act
+        dangling_tl.update_target_id_mappings()
+
+        # Assert
+        assert "ghost" not in dangling_tl.id_mapping
+
+
 class Test__ResetUpdatedMethod:
     def test__reset(self, tl: TargetLookup):
         # Arrange
