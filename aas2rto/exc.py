@@ -14,6 +14,13 @@ class TargetError(Exception):
     pass
 
 
+class RecoveryFileError(Exception):
+    """A recovery file could not be read (too small, invalid JSON, not a dict),
+    or there was none to read."""
+
+    pass
+
+
 class RegistrationError(Exception):
     """Inherits from Exception.
     All registry-related Exceptions (QueryManagers, Publishers) should inherit

@@ -7,7 +7,11 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
-from aas2rto.exc import MissingFileWarning, UnexpectedKeysWarning
+from aas2rto.exc import (
+    MissingFileWarning,
+    RecoveryFileError,
+    UnexpectedKeysWarning,
+)
 from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
@@ -367,18 +371,15 @@ class Test__RecoverFromFile:
         assert set(rec_mgr_1.target_lookup.keys()) == set(["T00", "T01"])
         assert set(rec_mgr_2.target_lookup.keys()) == set(["T00"])
 
-    def test__no_files_warns(self, basic_config: dict, path_mgr: PathManager):
+    def test__no_files_raises(self, basic_config: dict, path_mgr: PathManager):
         # Arrange
         new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
 
         # Act
-        with pytest.warns(MissingFileWarning):
-            recovered_targets = new_rec_mgr.recover_targets_from_file()
+        with pytest.raises(RecoveryFileError):
+            new_rec_mgr.recover_targets_from_file()
 
-        # Assert
-        recovered_targets is None
-
-    def test__malformed_file_warns(
+    def test__malformed_only_file_raises(
         self, basic_config: dict, path_mgr: PathManager, t_fixed: Time
     ):
         # Arrange
@@ -387,11 +388,145 @@ class Test__RecoverFromFile:
         rec_filepath.touch()
 
         # Act
-        with pytest.warns(MissingFileWarning):
-            recovered_targets = new_rec_mgr.recover_targets_from_file()
+        with pytest.raises(RecoveryFileError):
+            new_rec_mgr.recover_targets_from_file()
+
+
+class Test__RecoveryFallback:
+    @pytest.fixture
+    def t_early(self):
+        return Time(59990.0, format="mjd")
+
+    @pytest.fixture
+    def two_good_files(self, rec_mgr: RecoveryManager, t_early: Time, t_fixed: Time):
+        """Early files: T00 and T01, T00 rank 1. Late files: T00 only, rank 2."""
+        T00 = rec_mgr.target_lookup["T00"]
+        T00.update_science_rank_history(1, t_ref=t_early)
+        rec_mgr.write_recovery_file(t_ref=t_early)
+        rec_mgr.write_rank_histories(t_ref=t_early)
+        T00.science_rank_history = []
+        T00.update_science_rank_history(2, t_ref=t_fixed)
+        rec_mgr.target_lookup.pop("T01")
+        rec_mgr.write_recovery_file(t_ref=t_fixed)
+        rec_mgr.write_rank_histories(t_ref=t_fixed)
+        path_mgr = rec_mgr.path_manager
+        return (
+            path_mgr.get_current_recovery_file(t_ref=t_early),
+            path_mgr.get_current_recovery_file(t_ref=t_fixed),
+        )
+
+    def new_rec_mgr(self, basic_config: dict, path_mgr: PathManager):
+        return RecoveryManager(basic_config, TargetLookup(), path_mgr)
+
+    @pytest.mark.parametrize("content", ["", "{", '{"T00": {"ra": 1', "[1, 2]"])
+    def test__named_bad_file_raises(
+        self, basic_config, path_mgr, two_good_files, content
+    ):
+        # Arrange
+        early_file, late_file = two_good_files
+        late_file.write_text(content)
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        with pytest.raises(RecoveryFileError):
+            rec_mgr.recover_targets_from_file(recovery_file=late_file)
 
         # Assert
-        recovered_targets is None
+        assert len(rec_mgr.target_lookup) == 0  # no fallback for a named file
+
+    def test__last_falls_back_to_older_file(
+        self, basic_config, path_mgr, two_good_files
+    ):
+        # Arrange
+        early_file, late_file = two_good_files
+        late_file.write_text('{"T00": {"ra"')  # truncated
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        recovered = rec_mgr.recover_targets_from_file()
+
+        # Assert
+        assert set(rec_mgr.target_lookup.keys()) == set(["T00", "T01"])  # early
+        assert len(recovered) == 2
+        T00 = rec_mgr.target_lookup["T00"]
+        assert [rank for rank, mjd in T00.science_rank_history] == [1]  # early
+
+    def test__last_uses_newest_good_file(self, basic_config, path_mgr, two_good_files):
+        # Arrange
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        rec_mgr.recover_targets_from_file()
+
+        # Assert
+        assert set(rec_mgr.target_lookup.keys()) == set(["T00"])  # late
+        T00 = rec_mgr.target_lookup["T00"]
+        assert [rank for rank, mjd in T00.science_rank_history] == [2]  # late
+
+    def test__last_all_bad_raises(self, basic_config, path_mgr, two_good_files):
+        # Arrange
+        for recovery_file in two_good_files:
+            recovery_file.write_text("")
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        with pytest.raises(RecoveryFileError):
+            rec_mgr.recover_targets_from_file()
+
+    def test__named_older_file_gets_matching_rank_history(
+        self, basic_config, path_mgr, two_good_files
+    ):
+        # Arrange
+        early_file, late_file = two_good_files
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        rec_mgr.recover_targets_from_file(recovery_file=early_file)
+
+        # Assert
+        T00 = rec_mgr.target_lookup["T00"]
+        assert [rank for rank, mjd in T00.science_rank_history] == [1]  # not 2
+
+    def test__missing_rank_history_warns(
+        self, basic_config, path_mgr, two_good_files, t_fixed
+    ):
+        # Arrange
+        path_mgr.get_current_rank_history_file(t_ref=t_fixed).unlink()
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        with pytest.warns(MissingFileWarning):
+            rec_mgr.recover_targets_from_file()
+
+        # Assert
+        T00 = rec_mgr.target_lookup["T00"]
+        assert T00.science_rank_history == []  # not taken from the early file
+
+    def test__bad_rank_history_warns(
+        self, basic_config, path_mgr, two_good_files, t_fixed
+    ):
+        # Arrange
+        path_mgr.get_current_rank_history_file(t_ref=t_fixed).write_text("{")
+        rec_mgr = self.new_rec_mgr(basic_config, path_mgr)
+
+        # Act
+        with pytest.warns(MissingFileWarning):
+            rec_mgr.recover_targets_from_file()
+
+        # Assert
+        assert set(rec_mgr.target_lookup.keys()) == set(["T00"])
+        assert rec_mgr.target_lookup["T00"].science_rank_history == []
+
+    def test__matching_rank_history_file_name(self, rec_mgr: RecoveryManager):
+        # Arrange
+        recovery_file = Path("/data/recovery/recover_261221_213000.json")
+
+        # Act
+        result = rec_mgr.get_matching_rank_history_file(recovery_file)
+
+        # Assert
+        assert result == Path("/data/recovery/rank_history_261221_213000.json")
+        assert rec_mgr.get_matching_rank_history_file(Path("/x/other.json")) is None
 
     def test__missing_named_file_raises(
         self, basic_config: dict, path_mgr: PathManager, t_fixed: Time
