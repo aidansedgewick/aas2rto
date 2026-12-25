@@ -1,5 +1,7 @@
 import json
+import os
 import pytest
+import time
 from pathlib import Path
 
 import numpy as np
@@ -539,3 +541,56 @@ class Test__RecoveryFallback:
         # Act
         with pytest.raises(FileNotFoundError):
             new_rec_mgr.recover_targets_from_file(recovery_file=rec_filepath)
+
+
+class Test__AtomicRecoveryWrites:
+    def test__no_temp_files_left(self, rec_mgr: RecoveryManager, t_fixed: Time):
+        # Arrange
+        rec_mgr.target_lookup["T00"].update_science_rank_history(1, t_ref=t_fixed)
+
+        # Act
+        rec_mgr.write_recovery_file(t_ref=t_fixed)
+        rec_mgr.write_rank_histories(t_ref=t_fixed)
+
+        # Assert
+        recovery_path = rec_mgr.path_manager.recovery_path
+        assert list(recovery_path.glob("*.tmp")) == []
+        assert rec_mgr.path_manager.get_current_recovery_file(t_ref=t_fixed).exists()
+
+    def test__stray_temp_file_ignored(
+        self,
+        rec_mgr: RecoveryManager,
+        basic_config: dict,
+        path_mgr: PathManager,
+        t_fixed: Time,
+    ):
+        # Arrange
+        rec_mgr.write_recovery_file(t_ref=t_fixed)
+        t_later = Time(t_fixed.mjd + 1.0, format="mjd")
+        later_file = rec_mgr.path_manager.get_current_recovery_file(t_ref=t_later)
+        stray = later_file.with_name(f"{later_file.name}.tmp")
+        stray.write_text('{"T00": {"ra"')  # crash mid-write, never renamed
+        new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
+
+        # Act
+        recovered = new_rec_mgr.recover_targets_from_file()
+
+        # Assert
+        assert set(new_rec_mgr.target_lookup.keys()) == set(["T00", "T01"])
+
+    def test__stale_temp_files_removed(self, rec_mgr: RecoveryManager, t_fixed: Time):
+        # Arrange
+        recovery_path = rec_mgr.path_manager.recovery_path
+        stale = recovery_path / "recover_230101_000000.json.tmp"
+        fresh = recovery_path / "recover_230102_000000.json.tmp"
+        stale.write_text("{")
+        fresh.write_text("{")
+        two_days_ago = time.time() - 2 * 86400.0
+        os.utime(stale, (two_days_ago, two_days_ago))
+
+        # Act
+        rec_mgr.write_recovery_file(t_ref=t_fixed)
+
+        # Assert
+        assert not stale.exists()
+        assert fresh.exists()  # under a day old: could still be being written

@@ -17,6 +17,7 @@ from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.config import merge_config
+from aas2rto.utils.files import atomic_write, calc_file_age
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -66,7 +67,7 @@ class RecoveryManager:
             data[target_id] = target_info
 
         recovery_file = self.path_manager.get_current_recovery_file(t_ref=t_ref)
-        with open(recovery_file, "w+") as f:
+        with atomic_write(recovery_file) as f:
             json.dump(data, f, indent=2)
         try:
             print_path = recovery_file.relative_to(
@@ -81,7 +82,16 @@ class RecoveryManager:
         targets_files_to_remove = existing_recovery_files[:-N]
         for filepath in targets_files_to_remove:
             os.remove(filepath)
+        self.remove_stale_temp_files()
         return recovery_file
+
+    def remove_stale_temp_files(self, max_age_days: float = 1.0):
+        """Remove '*.json.tmp' files (left by a crash mid-write) older than max_age_days."""
+        t_now = Time.now()  # wall clock, not t_ref: mtimes are real times
+        for temp_filepath in self.path_manager.recovery_path.glob("*.json.tmp"):
+            if calc_file_age(temp_filepath, t_ref=t_now) > max_age_days:
+                logger.info(f"remove stale temp file {temp_filepath.name}")
+                temp_filepath.unlink(missing_ok=True)
 
     def write_rank_histories(self, observatories=False, t_ref: Time = None):
         t_ref = t_ref or Time.now()
@@ -101,7 +111,7 @@ class RecoveryManager:
                     data[target_id][self.OBS_TAG][obs_name] = obs_rank_hist
 
         rank_history_file = self.path_manager.get_current_rank_history_file(t_ref=t_ref)
-        with open(rank_history_file, "w+") as f:
+        with atomic_write(rank_history_file) as f:
             json.dump(data, f)
 
         existing_rank_history_files = (
@@ -116,9 +126,18 @@ class RecoveryManager:
     def recover_targets_from_file(self, recovery_file="last", fmt="json"):
         """
         During each iteration of the selector, the names of all of the existing targets
-        are dumped into a file.
-
+        are dumped into a file (written atomically: temp file + rename).
         These can be reloaded in the event of the program stopping.
+
+        recovery_file="last" (`-x`): try the recovery files newest first, skipping
+            (with a warning) any that can't be read; raise RecoveryFileError if
+            there are none, or none can be read.
+        recovery_file=<path> (`-x <path>`): read only that file; raise
+            FileNotFoundError if missing, RecoveryFileError if unreadable.
+
+        If config `load_rank_history`, also load the rank history file with the
+        same timestamp as the recovery file used; if it's missing or unreadable,
+        warn and recover without rank history.
         """
 
         ##=== Decide which file to load from
