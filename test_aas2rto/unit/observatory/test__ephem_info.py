@@ -229,3 +229,43 @@ class Test__CopyMethods:
         # Assert
         assert isinstance(ephem_1.target_altaz, SkyCoord)  # It's not a shallow copy...
         assert ephem_2.target_altaz is None
+
+
+class Test__ManyTargets:
+    def test__compute_shapes(self, basic_ephem_info: EphemInfo):
+        # Arrange
+        coords = SkyCoord(ra=[0.0, 90.0, 180.0], dec=[-30.0, 0.0, 30.0], unit="deg")
+
+        # Act
+        target_altaz, transit_times, transit_altaz = (
+            basic_ephem_info.compute_altaz_for_many_targets(coords)
+        )
+
+        # Assert
+        assert target_altaz.shape == (3, len(basic_ephem_info.t_grid))
+        assert transit_times.shape == (3,)
+        assert transit_altaz.shape == (3,)
+
+    def test__compute_bad_coords_raises(self, basic_ephem_info: EphemInfo):
+        # Act
+        with pytest.raises(TypeError):
+            basic_ephem_info.compute_altaz_for_many_targets(None)
+
+    def test__set_precomputed_bad_coord_raises(self, basic_ephem_info: EphemInfo):
+        # Act
+        with pytest.raises(TypeError):
+            basic_ephem_info.set_precomputed_target_altaz(None, None, None, None)
+
+    def test__compute_single_coord_shapes(self, basic_ephem_info: EphemInfo):
+        # Arrange
+        coords = SkyCoord(ra=[90.0], dec=[0.0], unit="deg")
+
+        # Act
+        target_altaz, transit_times, transit_altaz = (
+            basic_ephem_info.compute_altaz_for_many_targets(coords)
+        )
+
+        # Assert: astroplan returns 0-d transit_times for N=1; we reshape.
+        assert target_altaz.shape == (1, len(basic_ephem_info.t_grid))
+        assert transit_times.shape == (1,)
+        assert transit_altaz.shape == (1,)

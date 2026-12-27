@@ -3,8 +3,10 @@ import warnings
 from logging import getLogger
 from pathlib import Path
 
+import numpy as np
+
 from astropy import units as u
-from astropy.coordinates import EarthLocation
+from astropy.coordinates import EarthLocation, SkyCoord
 from astropy.time import Time
 
 from astroplan import Observer
@@ -12,6 +14,7 @@ from astroplan import Observer
 from aas2rto.exc import MissingEphemInfoWarning
 from aas2rto.observatory.ephem_info import EphemInfo
 from aas2rto.path_manager import PathManager
+from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.common import get_observatory_name
 from aas2rto.utils.config import merge_config
@@ -25,6 +28,7 @@ class ObservatoryManager:
         "dt": 15.0,
         "dt_unit": "minute",
         "horizon": -18.0,
+        "ephem_batch_size": 1000,
         "sites": {},
     }
 
@@ -153,19 +157,51 @@ class ObservatoryManager:
                 logger.warning(msg)
                 warnings.warn(MissingEphemInfoWarning(msg))
 
-            counter = 0
+            targets_to_update: list[Target] = []
             for target_id, target in self.target_lookup.items():
 
                 target_ephem_info = target.ephem_info.get(obs_name, None)
 
                 if target_ephem_info is not None and not update_all_targets:
                     continue  # No need to re-apply!
-                target_ephem_info = copy.copy(current_ephem_info)  # Copy takes ~1e-5s
-                target_ephem_info.set_target_altaz(target.coord)  # Takes ~0.01 sec.
-                target.ephem_info[obs_name] = target_ephem_info
-                counter = counter + 1
-                logger.debug(f"Add {obs_name} ephem to {target_id}")
+                if not isinstance(target.coord, SkyCoord):
+                    msg = f"{target_id} 'coord' should be SkyCoord, not {type(target.coord)}"
+                    raise TypeError(msg)
+                targets_to_update.append(target)
+
+            batch_size = self.config["ephem_batch_size"]
+            for batch_start in range(0, len(targets_to_update), batch_size):
+                target_batch = targets_to_update[batch_start : batch_start + batch_size]
+                self.apply_ephem_info_to_target_batch(
+                    obs_name, current_ephem_info, target_batch
+                )
 
             self.ephem_updated[obs_name] = False  # Don't need to re-apply next loop...
-            if counter > 0:
-                logger.info(f"Update {obs_name} ephem for {counter}")
+            if len(targets_to_update) > 0:
+                logger.info(f"Update {obs_name} ephem for {len(targets_to_update)}")
+
+    def apply_ephem_info_to_target_batch(
+        self, obs_name: str, current_ephem_info: EphemInfo, target_batch: list[Target]
+    ):
+        """
+        Compute altaz for all targets in one vectorised call, then give each
+        target a shallow copy of current_ephem_info (sun/moon/t_grid shared)
+        holding its own row.
+        """
+        ra_deg = np.array([target.coord.icrs.ra.deg for target in target_batch])
+        dec_deg = np.array([target.coord.icrs.dec.deg for target in target_batch])
+        batch_coords = SkyCoord(ra=ra_deg, dec=dec_deg, unit="deg", frame="icrs")
+
+        target_altaz, transit_times, transit_altaz = (
+            current_ephem_info.compute_altaz_for_many_targets(batch_coords)
+        )
+        for index, target in enumerate(target_batch):
+            target_ephem_info = copy.copy(current_ephem_info)  # Copy takes ~1e-5s
+            target_ephem_info.set_precomputed_target_altaz(
+                target.coord,
+                target_altaz[index],
+                transit_times[index],
+                transit_altaz[index],
+            )
+            target.ephem_info[obs_name] = target_ephem_info
+            logger.debug(f"Add {obs_name} ephem to {target.target_id}")
