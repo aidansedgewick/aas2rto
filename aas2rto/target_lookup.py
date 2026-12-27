@@ -40,8 +40,34 @@ class TargetLookup:
         return len(self.lookup)
 
     def __contains__(self, target_id: str):
-        # Check id_mapping NOT lookup, so any alt_id also returns frue,
-        return target_id in self.id_mapping
+        # Check id_mapping NOT lookup, so any alt_id also returns true.
+        return self._resolve_base_id(target_id) is not None
+
+    def _resolve_base_id(self, key: str) -> str:
+        """Base id for `key`, or None if unknown or dangling (not in lookup)."""
+        base_id = self.id_mapping.get(key, None)
+        if base_id is None or base_id not in self.lookup:
+            return None
+        return base_id
+
+    def rebuild_id_mapping(self):
+        """
+        Rebuild id_mapping from every target's alt_ids and target_id, so ids no
+        target holds any more are dropped. A target's own target_id wins over
+        another target's alt_id; other conflicts are logged.
+        """
+        new_mapping = {}
+        for target_id, target in self.lookup.items():
+            for alt_id in target.alt_ids.values():
+                existing_id = new_mapping.get(alt_id)
+                if existing_id is not None and existing_id != target_id:
+                    msg = f"id '{alt_id}' claimed by {existing_id} and {target_id}"
+                    logger.warning(msg)
+                new_mapping[alt_id] = target_id
+        for target_id in self.lookup.keys():
+            new_mapping[target_id] = target_id  # own id wins
+        self.id_mapping.clear()  # in place: keep the same dict object
+        self.id_mapping.update(new_mapping)
 
     def update_id_mapping_single_target(self, target: Target):
         """
@@ -78,7 +104,7 @@ class TargetLookup:
     def __getitem__(self, key: str) -> Target:
         if not isinstance(key, str):
             logger.warning(f"key '{key}' should be 'str', not type='{type(key)}'")
-        base_id = self.id_mapping.get(key, None)
+        base_id = self._resolve_base_id(key)
         if base_id is None:
             raise KeyError(f"No target with name {key}")
         return self.lookup[base_id]
@@ -93,7 +119,7 @@ class TargetLookup:
         if not isinstance(target_id, str):
             msg = f"key '{target_id}' should be 'str', not type='{type(target_id)}'"
             logger.warning(msg)
-        base_id = self.id_mapping.get(target_id, None)
+        base_id = self._resolve_base_id(target_id)
         if base_id is None:
             return default
         return self.lookup[base_id]
@@ -108,7 +134,7 @@ class TargetLookup:
         All alt_ids are also removed from id_mapping.
         """
 
-        base_id = self.id_mapping.get(target_id, None)
+        base_id = self._resolve_base_id(target_id)
         if base_id is None:
             return default
         target = self.lookup.pop(base_id)
@@ -155,25 +181,45 @@ class TargetLookup:
             msg = "There are multiple references to targets in TargetLookup"
             warnings.warn(UserWarning(msg))
 
-    def update_target_id_mappings(self):
-        # Fix hanging target_ids first...
-        to_modify = {}
-        for target_id, target in self.lookup.items():
-            if target_id != target.target_id:
-                to_modify[target_id] = target.target_id
+    def update_target_id_mappings(
+        self, survivor: str = "oldest", merge_histories: bool = False
+    ):
+        """
+        Re-key `lookup` by each target's current target_id. Targets that now
+        share a target_id (eg. two renamed to the same TNS name) are merged with
+        `merge_targets(survivor=..., merge_histories=...)`, not overwritten.
+        """
+        n_renamed = sum(key != target.target_id for key, target in self.lookup.items())
+        if n_renamed > 0:
+            logger.info(f"update target_id for {n_renamed} targets")
 
-        if len(to_modify) > 0:
-            logger.info(f"update target_id for {len(to_modify)} targets")
-        for old_id, new_id in to_modify.items():
-            self.lookup[new_id] = self.lookup.pop(old_id)
+        targets_by_id: dict[str, list[Target]] = {}
+        for target in self.lookup.values():
+            targets_by_id.setdefault(target.target_id, []).append(target)
 
-        # Now add any new alt_ids
-        for target_id, target in self.lookup.items():
-            self.update_id_mapping_single_target(target)
+        new_lookup = {}
+        for target_id, target_group in targets_by_id.items():
+            if len(target_group) > 1:
+                msg = f"{len(target_group)} targets share target_id={target_id}: merge"
+                logger.warning(msg)
+                new_lookup[target_id] = merge_targets(
+                    target_group, survivor=survivor, merge_histories=merge_histories
+                )
+            else:
+                new_lookup[target_id] = target_group[0]
+        self.lookup.clear()  # in place: keep the same dict object
+        self.lookup.update(new_lookup)
+
+        self.rebuild_id_mapping()
 
         self._warn_repeat_targets_in_lookup()
 
-    def update_to_preferred_target_id(self, preferred_alt="tns"):
+    def update_to_preferred_target_id(
+        self,
+        preferred_alt="tns",
+        survivor: str = "oldest",
+        merge_histories: bool = False,
+    ):
         to_modify = {}
         for target_id, target in self.lookup.items():
             new_id = target.alt_ids.get(preferred_alt, None)
@@ -181,7 +227,9 @@ class TargetLookup:
                 continue
             target.target_id = new_id
 
-        self.update_target_id_mappings()
+        self.update_target_id_mappings(
+            survivor=survivor, merge_histories=merge_histories
+        )
 
     def reset_updated_targets(self, t_ref: Time = None):
         for target_id, target in self.lookup.items():
@@ -347,7 +395,9 @@ class TargetLookup:
             )
             self.add_target(merged)
 
-        self.update_target_id_mappings()
+        self.update_target_id_mappings(
+            survivor=survivor, merge_histories=merge_histories
+        )
 
 
 def group_nearby_coordinates(coords: SkyCoord, seplimit=5 * u.arcsec) -> list:
