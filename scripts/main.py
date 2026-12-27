@@ -90,3 +90,4 @@ if __name__ == "__main__":
         selector.send_crash_reports(
             text=f"CRASH at {timestamp}!\nexception caught in main try/except"
         )
+        raise  # exit non-zero, with the traceback
