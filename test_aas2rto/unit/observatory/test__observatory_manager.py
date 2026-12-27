@@ -1,3 +1,4 @@
+import copy
 import pytest
 from pathlib import Path
 
@@ -62,7 +63,7 @@ class Test__ObsMgrInit:
         # Assert
         assert set(obs_manager.sites) == set(["lasilla", "astrolab"])
 
-        expected_config_keys = ["dt", "dt_unit", "horizon", "sites"]
+        expected_config_keys = ["dt", "dt_unit", "horizon", "ephem_batch_size", "sites"]
         assert set(obs_manager.config.keys()) == set(expected_config_keys)
 
         assert isinstance(obs_manager.sites["lasilla"], Observer)
@@ -191,3 +192,66 @@ class Test__ApplyEphem:
         assert isinstance(tl["T00"].ephem_info["astrolab"], EphemInfo)
         assert not hasattr(tl["T01"].ephem_info["lasilla"], "mark")
         assert isinstance(tl["T01"].ephem_info["lasilla"], EphemInfo)
+
+    def test__batch_matches_single_target(
+        self, obs_mgr: ObservatoryManager, mar_equinox: Time
+    ):
+        # Arrange
+        fk5_coord = SkyCoord(ra=250.0, dec=-40.0, unit="deg", frame="fk5")
+        fk5_target = Target("T02", coord=fk5_coord, source="src01", t_ref=mar_equinox)
+        obs_mgr.target_lookup.add_target(fk5_target)
+
+        # Act
+        obs_mgr.apply_ephem_info(t_ref=mar_equinox)
+
+        # Assert
+        for target_id, target in obs_mgr.target_lookup.items():
+            for obs_name, base_ephem in obs_mgr.current_ephem_info.items():
+                expected = copy.copy(base_ephem)
+                expected.set_target_altaz(target.coord)
+                result = target.ephem_info[obs_name]
+
+                assert result.target_coord is target.coord
+                assert result.target_altaz.shape == expected.target_altaz.shape
+                assert np.allclose(
+                    result.target_altaz.alt.deg, expected.target_altaz.alt.deg
+                )
+                assert np.allclose(
+                    result.target_altaz.az.deg, expected.target_altaz.az.deg
+                )
+                assert np.isclose(
+                    result.target_transit_time.mjd, expected.target_transit_time.mjd
+                )
+                assert np.isclose(
+                    result.target_transit_altaz.alt.deg,
+                    expected.target_transit_altaz.alt.deg,
+                )
+                assert result.sun_altaz is base_ephem.sun_altaz  # still shared
+
+    def test__batch_size_one(
+        self,
+        obs_mgr_config: dict,
+        tlookup: TargetLookup,
+        path_mgr: PathManager,
+        mar_equinox: Time,
+    ):
+        # Arrange
+        config = {**obs_mgr_config, "ephem_batch_size": 1}
+        obs_mgr = ObservatoryManager(config, tlookup, path_mgr)
+
+        # Act
+        obs_mgr.apply_ephem_info(t_ref=mar_equinox)
+
+        # Assert
+        n_grid = 25  # obs_mgr_config dt=60 min over 1 day
+        for target_id, target in tlookup.items():
+            for obs_name in obs_mgr.sites:
+                assert target.ephem_info[obs_name].target_altaz.shape == (n_grid,)
+
+    def test__bad_coord_raises(self, obs_mgr: ObservatoryManager, mar_equinox: Time):
+        # Arrange
+        obs_mgr.target_lookup["T00"].coord = None
+
+        # Act
+        with pytest.raises(TypeError):
+            obs_mgr.apply_ephem_info(t_ref=mar_equinox)
