@@ -1,3 +1,5 @@
+import os
+from contextlib import contextmanager
 from logging import getLogger
 from pathlib import Path
 
@@ -6,6 +8,31 @@ import numpy as np
 from astropy.time import Time
 
 logger = getLogger("file_utils")
+
+
+@contextmanager
+def atomic_write(filepath: Path, mode: str = "w"):
+    """
+    Write to '<name>.tmp' next to `filepath`, flush it to disk, then rename it
+    over `filepath`. A crash mid-write leaves `filepath` as it was (or absent),
+    never truncated. On an exception the temp file is removed.
+
+    Example
+    -------
+    >>> with atomic_write(Path("data.json")) as f:
+    ...     json.dump(data, f)
+    """
+    filepath = Path(filepath)
+    temp_filepath = filepath.with_name(f"{filepath.name}.tmp")
+    try:
+        with open(temp_filepath, mode) as f:
+            yield f
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_filepath, filepath)
+    except BaseException:
+        temp_filepath.unlink(missing_ok=True)
+        raise
 
 
 def calc_file_age(filepath: Path, t_ref: Time, allow_missing=True):
