@@ -2,7 +2,6 @@ import warnings
 from dataclasses import dataclass
 from functools import partial
 from logging import getLogger
-from multiprocessing import Pool
 from typing import Any, Callable
 
 import tqdm
@@ -13,6 +12,7 @@ from aas2rto.path_manager import PathManager
 from aas2rto.target import Target
 from aas2rto.target_lookup import TargetLookup
 from aas2rto.utils.config import merge_config
+from aas2rto.utils.process_pools import create_process_pool
 
 logger = getLogger(__name__.split(".")[-1])
 
@@ -118,7 +118,8 @@ class ModelingManager:
                     result_list.append(result)
             else:
                 logger.info(f"build with {nworkers} Pool workers")
-                with Pool(nworkers, maxtasksperchild=10) as pool:
+                # forkserver, not fork: see aas2rto/utils/process_pools.py
+                with create_process_pool(nworkers, maxtasksperchild=10) as pool:
                     frozen_args = partial(modeling_wrapper, modeling_func, t_ref=t_ref)
                     iterator = pool.imap_unordered(frozen_args, targets_to_model)
 
