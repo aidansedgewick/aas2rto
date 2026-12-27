@@ -293,6 +293,7 @@ class Test__RecoverFromFile:
         T00.creation_time = Time(60000.0, format="mjd")
         assert T00.last_message_time is None  # never messaged: the bug case
         rec_mgr.write_recovery_file(t_ref=t_fixed)
+        rec_mgr.write_rank_histories(t_ref=t_fixed)  # written in pairs in a real run
         new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
 
         # Act
@@ -315,6 +316,7 @@ class Test__RecoverFromFile:
         T00.creation_time = Time(60000.0, format="mjd")
         T00.last_message_time = Time(60003.0, format="mjd")
         rec_mgr.write_recovery_file(t_ref=t_fixed)
+        rec_mgr.write_rank_histories(t_ref=t_fixed)
         new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
 
         # Act
@@ -341,7 +343,8 @@ class Test__RecoverFromFile:
         new_rec_mgr = RecoveryManager(basic_config, TargetLookup(), path_mgr)
 
         # Act
-        recovered_targets = new_rec_mgr.recover_targets_from_file()
+        with pytest.warns(MissingFileWarning, match="no rank history matching"):
+            recovered_targets = new_rec_mgr.recover_targets_from_file()
 
         # Assert
         assert len(recovered_targets) == 2
@@ -357,9 +360,11 @@ class Test__RecoverFromFile:
         # Arrange
         t1 = Time(59990.0, format="mjd")
         rec_mgr.write_recovery_file(t_ref=t1)
+        rec_mgr.write_rank_histories(t_ref=t1)
         early_file = rec_mgr.path_manager.get_current_recovery_file(t_ref=t1)
         rec_mgr.target_lookup.pop("T01")
         rec_mgr.write_recovery_file(t_ref=t_fixed)
+        rec_mgr.write_rank_histories(t_ref=t_fixed)
         later_file = rec_mgr.path_manager.get_current_recovery_file(t_ref=t_fixed)
         # Need new rec_mgr to test tlookup is correctly populated...
         rec_mgr_1 = RecoveryManager(basic_config, TargetLookup(), path_mgr)
@@ -566,6 +571,7 @@ class Test__AtomicRecoveryWrites:
     ):
         # Arrange
         rec_mgr.write_recovery_file(t_ref=t_fixed)
+        rec_mgr.write_rank_histories(t_ref=t_fixed)
         t_later = Time(t_fixed.mjd + 1.0, format="mjd")
         later_file = rec_mgr.path_manager.get_current_recovery_file(t_ref=t_later)
         stray = later_file.with_name(f"{later_file.name}.tmp")
