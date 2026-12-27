@@ -41,10 +41,33 @@ jobs:
         python3 -m pip uninstall dustmaps -y
         git clone https://github.com/gregreen/dustmaps.git
         python3 -m pip install -e dustmaps/
+    - name: Restore SFD dust maps cache
+      id: sfd-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/dustmaps_data
+        key: sfd-dust-maps-v1
     - name: Prime astronomy downloads
       run: |
-        python3 scripts/init_sfd_maps.py --reset-config
+        # dustmaps warns on import if ~/.dustmapsrc is missing (before any
+        # config.reset() can run), so create it first, pointing at the cache dir.
+        echo "{\"data_dir\": \"$HOME/dustmaps_data\"}" > ~/.dustmapsrc
+        for attempt in 1 2 3; do
+          python3 scripts/init_sfd_maps.py --skip-existing && break
+          if [ "$attempt" -eq 3 ]; then
+            echo "SFD maps download failed $attempt times"
+            exit 1
+          fi
+          echo "SFD maps attempt $attempt failed: retry in 30 s"
+          sleep 30
+        done
         python3 scripts/init_sncosmo_bandpasses.py
+    - name: Save SFD dust maps cache
+      if: steps.sfd-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/dustmaps_data
+        key: sfd-dust-maps-v1
     - name: Install package
       run: |
         python3 setup.py install
