@@ -58,6 +58,10 @@ def bad_plotting_func(target: Target, t_ref: Time):
     raise ValueError
 
 
+def none_plot(target: Target, t_ref: Time):
+    return None
+
+
 # ===== Actual tests start here ===== #
 
 
@@ -77,6 +81,13 @@ class Test__PlottingMgrInit:
         # Act
         with pytest.warns(UnexpectedKeysWarning):
             pm = PlottingManager(config, tlookup, path_mgr, obs_mgr)  # noqa: F841
+
+    def test__bad_nworkers_raises(
+        self, tlookup: Target, path_mgr: PathManager, obs_mgr: ObservatoryManager
+    ):
+        # Act
+        with pytest.raises(ValueError):
+            PlottingManager({"nworkers": 0}, tlookup, path_mgr, obs_mgr)
 
 
 class Test__PlotAllLCs:
@@ -144,6 +155,27 @@ class Test__PlotAllLCs:
         # Assert
         assert set(plotted) == set(["T00", "T01"])
         assert set(skipped) == set()
+
+    def test__bad_func_no_raise(self, plotting_mgr: PlottingManager, t_fixed: Time):
+        # Act
+        with pytest.warns(UserWarning):
+            plotted, skipped = plotting_mgr.plot_all_target_lightcurves(
+                bad_plotting_func, t_ref=t_fixed
+            )
+
+        # Assert
+        assert plotted == []
+        assert skipped == []
+
+    def test__none_func_no_raise(self, plotting_mgr: PlottingManager, t_fixed: Time):
+        # Act
+        with pytest.warns(UserWarning):
+            plotted, skipped = plotting_mgr.plot_all_target_lightcurves(
+                none_plot, t_ref=t_fixed
+            )
+
+        # Assert
+        assert plotted == []
 
 
 class Test__PlotVisAtObsMethod:
@@ -303,3 +335,75 @@ class Test__PlotAddtlTargetFigs:
             plotted, skipped = plotting_mgr.plot_additional_target_figures(
                 bad_plotting_func, t_ref=t_fixed
             )
+
+
+class Test__PlotWithPool:
+    @pytest.fixture
+    def pool_plotting_mgr(self, plotting_mgr: PlottingManager):
+        plotting_mgr.config["nworkers"] = 2
+        return plotting_mgr
+
+    def test__lcs(self, pool_plotting_mgr: PlottingManager, t_fixed: Time):
+        # Act
+        plotted, skipped = pool_plotting_mgr.plot_all_target_lightcurves(
+            mock_lc_plot, t_ref=t_fixed
+        )
+
+        # Assert
+        tl = pool_plotting_mgr.target_lookup
+        assert set(plotted) == set(["T00", "T01"])
+        assert tl["T00"].lc_fig_path.exists()
+        assert tl["T01"].lc_fig_path.exists()
+
+    def test__vis(
+        self, pool_plotting_mgr: PlottingManager, lasilla: Observer, t_fixed: Time
+    ):
+        # Act
+        plotted, skipped = (
+            pool_plotting_mgr.plot_all_target_visibilities_for_observatory(
+                lasilla, t_ref=t_fixed
+            )
+        )
+
+        # Assert
+        tl = pool_plotting_mgr.target_lookup
+        assert set(plotted) == set(["T00", "T01"])
+        assert tl["T00"].vis_fig_paths["lasilla"].exists()
+        assert tl["T01"].vis_fig_paths["lasilla"].exists()
+
+    def test__extras_paths_set_in_parent(
+        self, pool_plotting_mgr: PlottingManager, t_fixed: Time
+    ):
+        # Act
+        plotted, skipped = pool_plotting_mgr.plot_additional_target_figures(
+            mock_other_plot, t_ref=t_fixed
+        )
+
+        # Assert
+        tl = pool_plotting_mgr.target_lookup
+        assert set(plotted) == set(["T00", "T01"])
+        assert tl["T00"].additional_fig_paths["mock_other_plot"].exists()
+        assert tl["T01"].additional_fig_paths["mock_other_plot"].exists()
+
+    def test__extras_bad_func_no_raise(
+        self, pool_plotting_mgr: PlottingManager, t_fixed: Time
+    ):
+        # Act
+        with pytest.warns(UserWarning):
+            plotted, skipped = pool_plotting_mgr.plot_additional_target_figures(
+                bad_plotting_func, t_ref=t_fixed
+            )
+
+        # Assert
+        assert plotted == []
+
+    def test__extras_none_func(self, pool_plotting_mgr: PlottingManager, t_fixed: Time):
+        # Act
+        plotted, skipped = pool_plotting_mgr.plot_additional_target_figures(
+            none_plot, t_ref=t_fixed
+        )
+
+        # Assert
+        assert plotted == []
+        tl = pool_plotting_mgr.target_lookup
+        assert "none_plot" not in tl["T00"].additional_fig_paths
