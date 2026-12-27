@@ -241,8 +241,8 @@ class TNSQueryManager(BaseQueryManager):
             return
 
         combined = pd.concat(to_combine, ignore_index=True)
-        combined.sort_values(["name", "lastmodified"], inplace=True)
-        combined.drop_duplicates("name", keep="last")
+        combined.sort_values(["name", "lastmodified"], inplace=True, ignore_index=True)
+        combined.drop_duplicates("name", keep="last", inplace=True, ignore_index=True)
         combined_results_filepath = self.get_combined_results_filepath()
         combined.to_csv(combined_results_filepath, index=False)
         self.tns_results = combined
@@ -253,8 +253,15 @@ class TNSQueryManager(BaseQueryManager):
         seplimit: u.Quantity = None,
         ra_col: str = "ra",
         dec_col: str = "declination",
+        flag_updated: bool = True,
         t_ref: Time = None,
     ) -> None:
+        """
+        flag_updated : bool, default True
+            if False, never set target.updated (eg. on startup, when TNS rows are
+            re-applied from file: they're not new, but recovered targets have no
+            stored TNS parameters to compare them against).
+        """
 
         t_ref = t_ref or Time.now()
         results = results or self.tns_results
@@ -299,11 +306,17 @@ class TNSQueryManager(BaseQueryManager):
             target_id = target_candidate_target_ids[idx1]
             tns_parameters = self.tns_results.iloc[idx2].to_dict()
             tns_type = tns_parameters.get("type")
-            self.update_tns_target_data(target_id, tns_parameters, skysep=skysep)
+            self.update_tns_target_data(
+                target_id, tns_parameters, skysep=skysep, flag_updated=flag_updated
+            )
         return
 
     def update_tns_target_data(
-        self, target_id: str, tns_parameters: dict, skysep: u.Quantity = None
+        self,
+        target_id: str,
+        tns_parameters: dict,
+        skysep: u.Quantity = None,
+        flag_updated: bool = True,
     ):
 
         target = self.target_lookup[target_id]
@@ -358,7 +371,7 @@ class TNSQueryManager(BaseQueryManager):
         tns_data.parameters = updated_parameters
 
         prev_modified = existing_parameters.get("lastmodified", "")  # an ISO str
-        if updated_parameters["lastmodified"] > prev_modified:
+        if flag_updated and updated_parameters["lastmodified"] > prev_modified:
             target.updated = True
 
     def perform_all_tasks(self, iteration: int, t_ref: Time = None):
@@ -368,7 +381,10 @@ class TNSQueryManager(BaseQueryManager):
             # Just load and match in startup - no new queries yet...
             self.load_existing_tns_results()
             self.combine_delta_results()  # Should really do nothing except write here.
-            self.match_on_coordinates()
+            # Rows from file aren't new: don't flag targets as updated. Recovered
+            # targets have no stored TNS parameters, so every match would look new
+            # and defeat lazy plotting/modeling/web pages on the first loop.
+            self.match_on_coordinates(flag_updated=False)
             return QueryManagerResult(name=self.name, success=True)
 
         self.collect_missing_tns_delta_files(t_ref=t_ref)

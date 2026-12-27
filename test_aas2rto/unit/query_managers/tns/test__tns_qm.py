@@ -172,6 +172,10 @@ class Test__PerformAllTasks:
         assert T01.alt_ids["tns"] == "2023K"
         assert T01.alt_ids["ztf"] == "ZTF00B"
 
+        # Rows re-applied from file are not new data.
+        assert T00.updated is False
+        assert T01.updated is False
+
     def test__non_iter0(self, tns_qm: TNSQueryManager):
         # Arrange
         tns_qm.config["delta_lookback"] = 2  # No point in writing 14 empty files
@@ -199,3 +203,57 @@ class Test__PerformAllTasks:
 
         assert T01.alt_ids["tns"] == "2023K"
         assert T01.alt_ids["ztf"] == "ZTF00B"
+        assert T00.updated is True  # first TNS match on a normal loop
+
+
+class Test__CombineDeltaResults:
+    def test__keeps_latest_row_per_name(
+        self,
+        write_mock_daily_delta: None,
+        hourly_delta_rows: list[list],
+        tns_delta_columns: list[str],
+        tns_qm: TNSQueryManager,
+    ):
+        # Arrange
+        tns_qm.load_existing_tns_results()  # 2023J, 2023K (older), 2023L
+        tns_qm.hourly_delta_results = pd.DataFrame(
+            hourly_delta_rows, columns=tns_delta_columns
+        )  # 2023K (newer), 2023M
+
+        # Act
+        tns_qm.combine_delta_results()
+
+        # Assert
+        results = tns_qm.tns_results
+        assert len(results) == 4
+        assert list(results["name"]) == ["2023J", "2023K", "2023L", "2023M"]
+        assert list(results.index) == [0, 1, 2, 3]
+        row_2023K = results[results["name"] == "2023K"].iloc[0]
+        assert row_2023K["lastmodified"] == "2023-02-25 00:20:00"
+
+    def test__no_repeat_updated_flag(
+        self,
+        write_mock_daily_delta: None,
+        hourly_delta_rows: list[list],
+        tns_delta_columns: list[str],
+        tns_qm: TNSQueryManager,
+    ):
+        # Arrange
+        tns_qm.load_existing_tns_results()
+        tns_qm.hourly_delta_results = pd.DataFrame(
+            hourly_delta_rows, columns=tns_delta_columns
+        )
+        tns_qm.combine_delta_results()
+        tns_qm.match_on_coordinates()
+        tns_qm.target_lookup.reset_updated_targets()
+
+        # Act: next loop, no new deltas
+        empty_results = TNSClient.get_empty_delta_results(return_type="pandas")
+        tns_qm.daily_delta_results = empty_results
+        tns_qm.hourly_delta_results = empty_results
+        tns_qm.combine_delta_results()
+        tns_qm.match_on_coordinates()
+
+        # Assert
+        assert tns_qm.target_lookup["T00"].updated is False
+        assert tns_qm.target_lookup["T01"].updated is False
